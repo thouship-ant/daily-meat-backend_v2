@@ -23,7 +23,7 @@ import { toUserView } from '../../modules/users/user.mapper';
 import { UsersModule } from '../../modules/users/users.module';
 import { UsersService } from '../../modules/users/users.service';
 import { ChangePasswordDto, LogoutDto, PushTokenDto, RefreshTokenDto, StaffLoginDto } from '../shared/shared.dto';
-import { AttendanceDto, OrderLimitDto, BulkOrdersDto, ChooseHubDto, DriverInterestDto, FailDeliveryDto, InterestStatusQueryDto, KycDto, LocationDto, VehicleDto } from './dto/driver.dto';
+import { AdminAssignDto, AttendanceDto, OrderLimitDto, BulkOrdersDto, ChooseHubDto, DriverInterestDto, FailDeliveryDto, InterestStatusQueryDto, KycDto, LocationDto, VehicleDto } from './dto/driver.dto';
 
 const DRIVER_VIEW = { navigation: true } as const; // drivers get map links, never cost/profit
 
@@ -204,8 +204,9 @@ export class DriverOrdersController {
   // ---- attendance, order limit and offers ----
   @Get('attendance')
   @ApiOperation({ summary: "Today's attendance and my order limit per set" })
-  attendance(@CurrentUser('id') driverId: string) {
-    return this.dispatch.getAttendance(driverId);
+  async attendance(@CurrentUser('id') driverId: string) {
+    // canEditLimit: only the driver admin (a driver whose number also has the ADMIN role) may change order limits
+    return { ...(await this.dispatch.getAttendance(driverId)), canEditLimit: await this.dispatch.isDriverAdmin(driverId) };
   }
 
   @Put('attendance')
@@ -215,9 +216,32 @@ export class DriverOrdersController {
   }
 
   @Put('attendance/limit')
-  @ApiOperation({ summary: 'Most orders I take in one set' })
-  setLimit(@CurrentUser('id') driverId: string, @Body() dto: OrderLimitDto) {
-    return this.dispatch.setOrderLimit(driverId, dto.orderLimit, driverId);
+  @ApiOperation({ summary: 'Most orders a driver takes in one set (driver admin only; own limit, or any driver with driverId)' })
+  async setLimit(@CurrentUser('id') actorId: string, @Body() dto: OrderLimitDto) {
+    const att = await this.dispatch.setOrderLimitBy(actorId, dto.driverId, dto.orderLimit);
+    return { ...att, canEditLimit: true };
+  }
+
+  @Get('attendance/team')
+  @ApiOperation({ summary: 'Driver admin: every driver of every hub with their order limit' })
+  teamLimits(@CurrentUser('id') actorId: string) {
+    return this.dispatch.teamLimits(actorId);
+  }
+
+  @Get('assign-prompt')
+  @ApiOperation({ summary: 'Driver admin: orders of a starting set that nobody can take (no driver present), to assign by hand' })
+  assignPrompt(@CurrentUser('id') actorId: string) {
+    return this.dispatch.assignPrompt(actorId).then((r) => ({
+      drivers: r.drivers,
+      sets: r.sets.map((s) => ({ setNumber: s.setNumber, startsAt: s.startsAt, orders: s.orders.map((o) => presentOrder(o, DRIVER_VIEW)) })),
+    }));
+  }
+
+  @Post('assign-prompt/assign')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Driver admin: assign these confirmed orders to a driver' })
+  assignByAdmin(@CurrentUser('id') actorId: string, @Body() dto: AdminAssignDto) {
+    return this.dispatch.assignByDriverAdmin(actorId, dto.driverId, dto.orderIds);
   }
 
   @Get('offers/current')

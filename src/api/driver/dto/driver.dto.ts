@@ -14,6 +14,12 @@ export class AttendanceDto {
 
 export class OrderLimitDto {
   @ApiProperty({ example: 10, description: 'Most orders the driver takes in one set' }) @Type(() => Number) @IsInt() @Min(1) @Max(50) orderLimit: number;
+  @ApiPropertyOptional({ description: 'Driver whose limit to change (driver admin only); omitted = my own' }) @IsOptional() @IsString() driverId?: string;
+}
+
+export class AdminAssignDto {
+  @ApiProperty() @IsString() @IsNotEmpty() driverId: string;
+  @ApiProperty({ type: [String] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @IsString({ each: true }) orderIds: string[];
 }
 
 export class BulkOrdersDto {

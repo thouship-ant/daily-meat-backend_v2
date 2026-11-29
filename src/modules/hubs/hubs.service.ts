@@ -87,6 +87,23 @@ export class HubsService {
   }
 
   /**
+   * Customers inside ANY active hub's deliverable pincode list: a saved address in it, or - with no saved address - the
+   * pincode they first opened the app in. A hub with an empty list delivers everywhere (no limit); no hub = nobody.
+   */
+  async deliverableScope(): Promise<Prisma.UserWhereInput | undefined> {
+    const hubs = await this.listActive();
+    if (!hubs.length) return { id: { in: [] } };
+    if (hubs.some((h) => !h.deliverablePincodes.length)) return undefined;
+    const pins = [...new Set(hubs.flatMap((h) => h.deliverablePincodes))];
+    return {
+      OR: [
+        { addresses: { some: { pincode: { in: pins } } } },
+        { addresses: { none: {} }, signupPincode: { in: pins } },
+      ],
+    };
+  }
+
+  /**
    * The hub a customer belongs to: the hub of their latest order, else the hub serving their saved address, else the
    * one serving the pincode they first opened the app in, else the default hub. Null only when there is no hub.
    */

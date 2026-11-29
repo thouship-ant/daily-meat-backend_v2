@@ -12,6 +12,7 @@ import {
   OrderPlacedEvent,
   DriverOfferCreatedEvent,
   DriverOpenOrdersEvent,
+  DriverAssignNeededEvent,
   OrdersAssignedEvent,
   OrderStatusChangedEvent,
   OrderSummary,
@@ -241,6 +242,18 @@ export class OrderNotificationsListener {
         body: `${count} confirmed order(s) in set ${setNumber} are open. Open the app to pick them.`,
         data: { route: 'driver_available' },
         event: 'driverOpenOrders',
+      });
+    }
+  }
+
+  @OnEvent(DomainEvents.DriverAssignNeeded)
+  async onDriverAssignNeeded({ adminIds, setNumber, count }: DriverAssignNeededEvent) {
+    for (const id of adminIds) {
+      await this.notifications.toUser(id, {
+        title: 'Assign orders to a driver',
+        body: `No driver is present for ${count} confirmed order(s) in set ${setNumber}. Open the app to assign them.`,
+        data: { route: 'driver_assign' },
+        event: 'driverAssignNeeded',
       });
     }
   }

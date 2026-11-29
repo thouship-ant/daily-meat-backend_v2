@@ -11,8 +11,14 @@ import { istWeekday, normalizeWeekdays, runsOn, weekdaysLabel, weekdaysToString 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const IST_MS = 330 * 60_000;
+export const AUDIENCES = ['ALL', 'INACTIVE', 'FIRST_ORDER', 'EXISTING', 'FREQUENT', 'MORE_FREQUENT'] as const;
+const FREQUENCY_WINDOW_DAYS = 28; // "per week" is measured as the average over the last 4 weeks
+const FREQUENT_MIN_ORDERS = 2 * 4;
+const MORE_FREQUENT_MIN_ORDERS = 4 * 4;
+const asAudience = (a?: string) => ((AUDIENCES as readonly string[]).includes(String(a)) ? String(a) : 'ALL');
 
 export interface PlanInput {
+  deliverableOnly?: boolean;
   name?: string;
   title?: string;
   body?: string;
@@ -86,18 +92,45 @@ export class MarketingService implements OnModuleInit, OnModuleDestroy {
 
   // ---------- audience + sending ----------
 
-  async audienceTokens(target: string = 'ALL', inactiveDays?: number, hubId?: number | null) {
+  /**
+   * Who a segment means. Orders that were cancelled or failed do not count.
+   *  FIRST_ORDER   has not placed an order yet          EXISTING       has placed at least one order
+   *  FREQUENT      at least 2 orders a week on average over the last 4 weeks (8+ orders in 28 days)
+   *  MORE_FREQUENT at least 4 orders a week on average over the last 4 weeks (16+ orders in 28 days)
+   */
+  private async segmentWhere(target: string, cutoff: Date): Promise<Record<string, unknown>> {
+    const counted = { status: { notIn: ['CANCELLED', 'FAILED'] as ('CANCELLED' | 'FAILED')[] } };
+    switch (target) {
+      case 'INACTIVE': return { orders: { none: { createdAt: { gte: cutoff } } } };
+      case 'FIRST_ORDER': return { orders: { none: counted } };
+      case 'EXISTING': return { orders: { some: counted } };
+      case 'FREQUENT':
+      case 'MORE_FREQUENT': {
+        const min = target === 'FREQUENT' ? FREQUENT_MIN_ORDERS : MORE_FREQUENT_MIN_ORDERS;
+        const since = new Date(Date.now() - FREQUENCY_WINDOW_DAYS * 86_400_000);
+        const rows = await this.prisma.$queryRaw<{ user_id: string }[]>`
+          SELECT user_id::text AS user_id FROM orders
+           WHERE "createdAt" >= ${since} AND status::text NOT IN ('CANCELLED', 'FAILED')
+           GROUP BY user_id HAVING COUNT(*) >= ${min}`;
+        return { id: { in: rows.map((r) => r.user_id) } };
+      }
+      default: return {};
+    }
+  }
+
+  async audienceTokens(target: string = 'ALL', inactiveDays?: number, hubId?: number | null, deliverableOnly = false) {
     const scope = await this.hubs.customerScope(hubId);
+    const area = deliverableOnly ? await this.hubs.deliverableScope() : undefined;
     const cutoff = new Date(Date.now() - (Number(inactiveDays) || 14) * 86_400_000);
     const base = {
       isActive: true,
       promotionalNotifications: true,
-      ...(target === 'INACTIVE' ? { orders: { none: { createdAt: { gte: cutoff } } } } : {}),
+      ...(await this.segmentWhere(target, cutoff)),
     };
     // customers include accounts whose main role is something else but that may also sign in as a customer (additional roles)
     const isCustomer = { OR: [{ role: 'CUSTOMER' as const }, { additionalRoles: { has: 'CUSTOMER' as const } }] };
     const notDeleted = { OR: [{ phone: null }, { phone: { not: { startsWith: 'del_' } } }] };
-    const common = [isCustomer, notDeleted, ...(scope ? [scope] : [])];
+    const common = [isCustomer, notDeleted, ...(scope ? [scope] : []), ...(area ? [area] : [])];
     const customers = await this.prisma.user.findMany({
       where: { ...base, AND: common, pushToken: { not: null } },
       select: { pushToken: true },
@@ -118,7 +151,7 @@ export class MarketingService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(`Broadcast "${input.title}" not sent: MARKETING_PUSH_ENABLED=false.`);
       return { message: 'Marketing push notifications are turned off, so nothing was sent.', enabled: false, devices: 0, customers: 0 };
     }
-    const target = input.target === 'INACTIVE' ? 'INACTIVE' : 'ALL';
+    const target = asAudience(input.target);
     const { tokens, customers, withoutDevice } = await this.audienceTokens(target, input.inactiveDays, input.hubId);
     if (!tokens.length) {
       return { message: 'No customers with a registered device matched, so nothing was sent.', devices: 0, customers, withoutDevice };
@@ -154,7 +187,7 @@ export class MarketingService implements OnModuleInit, OnModuleDestroy {
       id: p.id, name: p.name, title: p.title, body: p.body, audience: p.audience, inactiveDays: p.inactiveDays,
       startDate: ymd(p.startDate), endDate: ymd(p.endDate), windowStart: p.windowStart, windowEnd: p.windowEnd,
       weekdays: normalizeWeekdays(p.weekdays), weekdaysLabel: weekdaysLabel(p.weekdays),
-      isActive: p.isActive, hubId: p.hubId, lastSentOn: p.lastSentOn ? ymd(p.lastSentOn) : null, lastSentCount: p.lastSentCount,
+      isActive: p.isActive, hubId: p.hubId, deliverableOnly: p.deliverableOnly, lastSentOn: p.lastSentOn ? ymd(p.lastSentOn) : null, lastSentCount: p.lastSentCount,
       // how the last send went: reached Expo / rejected by Expo (with reasons) / not sent / customers with no device
       lastCustomers: p.lastCustomers, lastAccepted: p.lastAccepted, lastRejected: p.lastRejected, lastInvalid: p.lastInvalid,
       lastNoDevice: p.lastNoDevice, lastErrors: Array.isArray(p.lastErrors) ? p.lastErrors : [],
@@ -183,7 +216,8 @@ export class MarketingService implements OnModuleInit, OnModuleDestroy {
     }
     if (p.hubId !== undefined) out.hubId = p.hubId;
     if (p.weekdays !== undefined) out.weekdays = weekdaysToString(p.weekdays);
-    if (p.audience !== undefined) out.audience = p.audience === 'INACTIVE' ? 'INACTIVE' : 'ALL';
+    if (p.audience !== undefined) out.audience = asAudience(p.audience);
+    if (p.deliverableOnly !== undefined) out.deliverableOnly = !!p.deliverableOnly;
     if (p.startDate) out.startDate = new Date(`${p.startDate}T00:00:00.000Z`);
     if (p.endDate) out.endDate = new Date(`${p.endDate}T00:00:00.000Z`);
     return out;
@@ -248,7 +282,7 @@ export class MarketingService implements OnModuleInit, OnModuleDestroy {
       });
       if (!claimed.count) continue;
       try {
-        const { tokens, customers, withoutDevice } = await this.audienceTokens(plan.audience, plan.inactiveDays ?? undefined, plan.hubId);
+        const { tokens, customers, withoutDevice } = await this.audienceTokens(plan.audience, plan.inactiveDays ?? undefined, plan.hubId, plan.deliverableOnly);
         let r = { tokens: 0, invalid: 0, accepted: 0, failed: 0, errors: {} as Record<string, number> };
         if (tokens.length) {
           r = await this.push.sendWithReport(tokens, { title: plan.title, body: plan.body, data: { route: 'home', type: 'SCHEDULED', planId: plan.id } });

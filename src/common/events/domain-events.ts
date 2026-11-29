@@ -20,6 +20,8 @@ export const DomainEvents = {
   DriverOfferCreated: 'driver.offer_created',
   /** confirmed orders of a set are open for present drivers to pick (nobody in the queue can take them) */
   DriverOpenOrders: 'driver.open_orders',
+  /** a set is about to start, nobody is present and its confirmed orders are unassigned: the driver admin assigns them */
+  DriverAssignNeeded: 'driver.assign_needed',
   OrderCancelled: 'order.cancelled',
   DriverArrived: 'driver.arrived',
   DriverLocationUpdated: 'driver.location_updated',
@@ -66,6 +68,11 @@ export interface OrderStatusChangedEvent {
 }
 export interface DriverOpenOrdersEvent {
   driverIds: string[];
+  setNumber: number;
+  count: number;
+}
+export interface DriverAssignNeededEvent {
+  adminIds: string[];
   setNumber: number;
   count: number;
 }

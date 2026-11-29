@@ -142,7 +142,8 @@ export class RequiredItemsQueryDto {
 // ---------- marketing ----------
 
 export class BroadcastDto {
-  @ApiPropertyOptional({ enum: ['ALL', 'INACTIVE'] }) @IsOptional() @IsIn(['ALL', 'INACTIVE']) target?: string;
+  @ApiPropertyOptional({ enum: ['ALL', 'INACTIVE', 'FIRST_ORDER', 'EXISTING', 'FREQUENT', 'MORE_FREQUENT'] })
+  @IsOptional() @IsIn(['ALL', 'INACTIVE', 'FIRST_ORDER', 'EXISTING', 'FREQUENT', 'MORE_FREQUENT']) target?: string;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) inactiveDays?: number;
   @ApiProperty() @Transform(trim) @IsString() @Length(1, 100) title: string;
   @ApiProperty() @Transform(trim) @IsString() @Length(1, 500) body: string;
@@ -153,7 +154,9 @@ export class ScheduledPlanDto {
   @ApiPropertyOptional() @IsOptional() @Transform(trim) @IsString() @Length(1, 100) name?: string;
   @ApiPropertyOptional() @IsOptional() @Transform(trim) @IsString() @Length(1, 100) title?: string;
   @ApiPropertyOptional() @IsOptional() @Transform(trim) @IsString() @Length(1, 500) body?: string;
-  @ApiPropertyOptional({ enum: ['ALL', 'INACTIVE'] }) @IsOptional() @IsIn(['ALL', 'INACTIVE']) audience?: string;
+  @ApiPropertyOptional({ enum: ['ALL', 'INACTIVE', 'FIRST_ORDER', 'EXISTING', 'FREQUENT', 'MORE_FREQUENT'] })
+  @IsOptional() @IsIn(['ALL', 'INACTIVE', 'FIRST_ORDER', 'EXISTING', 'FREQUENT', 'MORE_FREQUENT']) audience?: string;
+  @ApiPropertyOptional({ description: 'Only customers inside a hub deliverable pincode list (saved address, or first-opened location when none)' }) @IsOptional() @IsBoolean() deliverableOnly?: boolean;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) inactiveDays?: number | null;
   @ApiPropertyOptional({ example: '2026-11-10' }) @IsOptional() @IsString() startDate?: string;
   @ApiPropertyOptional({ example: '2026-11-12' }) @IsOptional() @IsString() endDate?: string;

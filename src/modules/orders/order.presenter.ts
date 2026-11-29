@@ -30,6 +30,8 @@ export function presentOrder(o: OrderWithRelations, opts: PresentOptions = {}) {
     createdAt: o.createdAt,
     updatedAt: o.updatedAt,
     deliveredAt: o.deliveredAt,
+    // when the driver set off with it: orders that left together are one trip (the driver app chains their distance)
+    outForDeliveryAt: o.outForDeliveryAt ?? null,
     payment: {
       method: o.paymentMethod,
       status: o.paymentStatus,

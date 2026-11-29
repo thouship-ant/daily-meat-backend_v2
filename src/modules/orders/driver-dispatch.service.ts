@@ -2,7 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { OrderOffer } from '@prisma/client';
 import { ApiException } from '../../common/api-error';
-import { DomainEvents, DriverOfferCreatedEvent, DriverOpenOrdersEvent } from '../../common/events/domain-events';
+import { DomainEvents, DriverAssignNeededEvent, DriverOfferCreatedEvent, DriverOpenOrdersEvent } from '../../common/events/domain-events';
 import { istMinutesNow, parseClock, startOfIstDay } from '../../common/utils/time';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import { DriverHubsService } from '../users/driver-hubs.service';
@@ -15,6 +15,8 @@ const SLOTS_PER_SET = 2;
 const OPEN_BEFORE_MIN = 45;
 /** A driver who gives their present at least this long before the set's last slot starts is in that set's queue */
 const JOIN_BEFORE_LAST_SLOT_MIN = 30;
+/** With nobody present, the driver admin is asked to assign a set's orders from this long before its first slot starts */
+const ASSIGN_PROMPT_BEFORE_MIN = 5;
 /** orders per set for a driver who has not set their own limit */
 const DEFAULT_ORDER_LIMIT = 10;
 /** How long a driver has to accept an offer before it goes to the next present driver */
@@ -26,6 +28,7 @@ const TICK_MS = 30_000;
 export interface DispatchSet {
   number: number; // 1 = 1st set
   slotIds: string[];
+  startAt: number; // first slot starts, minutes after midnight IST
   openAt: number; // minutes after midnight IST
   joinDeadline: number;
   endAt: number;
@@ -54,6 +57,8 @@ export class DriverDispatchService implements OnModuleInit, OnModuleDestroy {
   private running = false;
   /** sets already announced as open to pick today, so drivers are told once */
   private announcedOpen = new Set<string>();
+  /** sets whose driver admin was already pushed "assign these orders" today */
+  private announcedAssign = new Set<string>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -114,6 +119,122 @@ export class DriverDispatchService implements OnModuleInit, OnModuleDestroy {
   }
 
   // =====================================================================
+  // Driver-admin: a driver whose number also holds the ADMIN role (e.g. the lead driver)
+  // =====================================================================
+
+  async isDriverAdmin(userId: string): Promise<boolean> {
+    const u = await this.prisma.user.findUnique({ where: { id: userId }, select: { role: true, additionalRoles: true, isActive: true } });
+    if (!u?.isActive) return false;
+    const adminRoles = ['ADMIN', 'SUPERADMIN'];
+    return adminRoles.includes(u.role) || u.additionalRoles.some((r) => adminRoles.includes(r));
+  }
+
+  async assertDriverAdmin(userId: string) {
+    if (!(await this.isDriverAdmin(userId))) throw ApiException.forbidden('Only the driver admin can change order limits.');
+  }
+
+  /** Only the driver admin may change a limit: their own, or any driver's (of every hub) */
+  async setOrderLimitBy(actorId: string, targetDriverId: string | undefined, orderLimit: number) {
+    await this.assertDriverAdmin(actorId);
+    const target = targetDriverId ?? actorId;
+    const exists = await this.prisma.user.findFirst({ where: { id: target, role: 'DRIVER', isActive: true }, select: { id: true } });
+    if (!exists) throw ApiException.notFound('Driver');
+    return this.setOrderLimit(target, orderLimit, actorId);
+  }
+
+  /** Every active driver with their limit and today's present (for the driver admin's limit list) */
+  async teamLimits(actorId: string) {
+    await this.assertDriverAdmin(actorId);
+    const today = istToday();
+    const drivers = await this.prisma.user.findMany({
+      where: { role: 'DRIVER', isActive: true },
+      select: { id: true, name: true, phone: true },
+      orderBy: { name: 'asc' },
+    });
+    const rows = await this.prisma.driverAttendance.findMany({ where: { driverId: { in: drivers.map((d) => d.id) } } });
+    const byId = new Map(rows.map((r) => [r.driverId, r]));
+    return Promise.all(
+      drivers.map(async (d) => {
+        const r = byId.get(d.id);
+        return {
+          id: d.id,
+          name: d.name,
+          phone: d.phone,
+          hubId: await this.driverHubs.effectiveHubId(d.id),
+          orderLimit: r?.orderLimit ?? DEFAULT_ORDER_LIMIT,
+          present: !!r?.present && !!r.attendanceDate && ymdOf(r.attendanceDate) === today,
+        };
+      }),
+    );
+  }
+
+  // =====================================================================
+  // Manual assignment prompt: nobody is present and a set is about to start
+  // =====================================================================
+
+  /**
+   * Sets that start within ASSIGN_PROMPT_BEFORE_MIN minutes (or are running) and still have confirmed, unassigned orders
+   * while no driver is marked present for the order's hub. The driver admin is asked to assign them to a driver.
+   */
+  async assignPrompt(actorId: string) {
+    if (!(await this.isDriverAdmin(actorId))) return { sets: [], drivers: [] };
+    const sets = await this.setsNeedingAdmin();
+    if (!sets.length) return { sets: [], drivers: [] };
+    const drivers = (await this.teamLimits(actorId)).map((d) => ({ id: d.id, name: d.name, phone: d.phone, hubId: d.hubId, orderLimit: d.orderLimit }));
+    return { sets, drivers };
+  }
+
+  private async setsNeedingAdmin(now = new Date()) {
+    const today = istToday(now);
+    const min = istMinutesNow(now);
+    const present = await this.presentDrivers(today);
+    const presentHubs = new Set<number | null>();
+    for (const p of present) presentHubs.add(await this.driverHubs.effectiveHubId(p.driverId));
+
+    const sets: { setNumber: number; startsAt: number; orders: OrderWithRelations[] }[] = [];
+    for (const set of await this.sets()) {
+      const start = set.startAt;
+      if (min < start - ASSIGN_PROMPT_BEFORE_MIN || min >= set.endAt) continue;
+      const orders = await this.prisma.order.findMany({
+        where: { status: 'CONFIRMED', driverId: null, deliveryDate: dateOnly(today), deliverySlotId: { in: set.slotIds } },
+        include: ORDER_INCLUDE,
+        orderBy: { createdAt: 'asc' },
+      });
+      // a hub that has a present driver is served by the offer flow; the others need the admin
+      const needs = orders.filter((o) => !(presentHubs.has(null) || (o.hubId != null && presentHubs.has(o.hubId))));
+      if (needs.length) sets.push({ setNumber: set.number, startsAt: start, orders: needs });
+    }
+    return sets;
+  }
+
+  /** Tells the driver admins (once per set and day) that a set needs a hand assignment */
+  private async announceAssignNeeded(now: Date) {
+    const today = istToday(now);
+    const fresh = (await this.setsNeedingAdmin(now)).filter((s) => !this.announcedAssign.has(`${today}:${s.setNumber}`));
+    if (!fresh.length) return;
+    const admins = await this.prisma.user.findMany({
+      where: { isActive: true, role: 'DRIVER', additionalRoles: { hasSome: ['ADMIN', 'SUPERADMIN'] } },
+      select: { id: true },
+    });
+    for (const s of fresh) {
+      this.announcedAssign.add(`${today}:${s.setNumber}`);
+      if (!admins.length) continue;
+      this.events.emit(DomainEvents.DriverAssignNeeded, {
+        adminIds: admins.map((a) => a.id),
+        setNumber: s.setNumber,
+        count: s.orders.length,
+      } satisfies DriverAssignNeededEvent);
+    }
+  }
+
+  /** The driver admin hands confirmed orders to a driver (same limit check as the admin app) */
+  async assignByDriverAdmin(actorId: string, driverId: string, orderIds: string[]) {
+    await this.assertDriverAdmin(actorId);
+    await this.assertWithinLimit(driverId, orderIds);
+    return this.lifecycle.assignDriver(driverId, orderIds);
+  }
+
+  // =====================================================================
   // Sets
   // =====================================================================
 
@@ -130,6 +251,7 @@ export class DriverDispatchService implements OnModuleInit, OnModuleDestroy {
       out.push({
         number: i / SLOTS_PER_SET + 1,
         slotIds: group.map((s) => s.id),
+        startAt: parseClock(first.startTime),
         openAt: parseClock(first.startTime) - OPEN_BEFORE_MIN,
         joinDeadline: parseClock(last.startTime) - JOIN_BEFORE_LAST_SLOT_MIN,
         endAt: parseClock(last.endTime),
@@ -257,6 +379,7 @@ export class DriverDispatchService implements OnModuleInit, OnModuleDestroy {
       await this.prisma.orderOffer.updateMany({ where: { status: 'OFFERED', expiresAt: { lte: now } }, data: { status: 'EXPIRED' } });
       const today = istToday(now);
       for (const set of this.openSets(await this.sets(), now)) await this.offerSet(set, today, now);
+      await this.announceAssignNeeded(now); // 5 min before a set, nobody present: push the driver admin
     } catch (e) {
       this.logger.error(`dispatch round failed: ${(e as Error).message}`);
     } finally {

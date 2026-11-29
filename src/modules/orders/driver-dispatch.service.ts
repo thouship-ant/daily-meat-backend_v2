@@ -109,6 +109,18 @@ export class DriverDispatchService implements OnModuleInit, OnModuleDestroy {
     return this.getAttendance(driverId);
   }
 
+  /**
+   * A driver who was never marked present but is out delivering (the admin assigned them orders by hand) is working today:
+   * give their present now. Does nothing when they are already present. Never fails the delivery step it rides on.
+   */
+  async ensurePresent(driverId: string): Promise<void> {
+    try {
+      if (!(await this.getAttendance(driverId)).present) await this.setPresent(driverId, true, driverId);
+    } catch (e) {
+      this.logger.warn(`could not mark driver ${driverId} present: ${(e as Error).message}`);
+    }
+  }
+
   async setOrderLimit(driverId: string, orderLimit: number, actorId: string) {
     await this.prisma.driverAttendance.upsert({
       where: { driverId },

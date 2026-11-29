@@ -361,6 +361,7 @@ export class DriverOrdersController {
 
   private async step(driverId: string, orderId: string, to: 'PICKED' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'FAILED', reason?: string) {
     const { order } = await this.lifecycle.transition(orderId, to, 'DRIVER', { driverId, reason });
+    if (to === 'OUT_FOR_DELIVERY') await this.dispatch.ensurePresent(driverId); // out delivering = working today
     return presentOrder(order, DRIVER_VIEW);
   }
 
@@ -376,6 +377,7 @@ export class DriverOrdersController {
         skipped.push({ orderId: id, reason: (e as Error).message });
       }
     }
+    if (to === 'OUT_FOR_DELIVERY' && updated.length) await this.dispatch.ensurePresent(driverId); // out delivering = working today
     return new Message(`${updated.length} order(s) updated.`, { updated, skipped });
   }
 }

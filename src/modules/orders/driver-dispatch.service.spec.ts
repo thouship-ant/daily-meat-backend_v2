@@ -34,7 +34,7 @@ function build(opts: { attendance: any[]; orders: any[]; taken?: Record<string, 
   const svc = new DriverDispatchService(
     prisma,
     {} as any,
-    { effectiveHubId: async () => null } as any,
+    { effectiveHubId: async () => null, resolve: async () => new Map() } as any,
     { emit: (_e: string, payload: any) => emitted.push(payload) } as any,
   );
   return { svc, offers, emitted };

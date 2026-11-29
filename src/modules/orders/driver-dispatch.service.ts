@@ -153,19 +153,18 @@ export class DriverDispatchService implements OnModuleInit, OnModuleDestroy {
     });
     const rows = await this.prisma.driverAttendance.findMany({ where: { driverId: { in: drivers.map((d) => d.id) } } });
     const byId = new Map(rows.map((r) => [r.driverId, r]));
-    return Promise.all(
-      drivers.map(async (d) => {
-        const r = byId.get(d.id);
-        return {
-          id: d.id,
-          name: d.name,
-          phone: d.phone,
-          hubId: await this.driverHubs.effectiveHubId(d.id),
-          orderLimit: r?.orderLimit ?? DEFAULT_ORDER_LIMIT,
-          present: !!r?.present && !!r.attendanceDate && ymdOf(r.attendanceDate) === today,
-        };
-      }),
-    );
+    const hubs = await this.driverHubs.resolve(drivers.map((d) => d.id)); // one lookup for everyone
+    return drivers.map((d) => {
+      const r = byId.get(d.id);
+      return {
+        id: d.id,
+        name: d.name,
+        phone: d.phone,
+        hubId: hubs.get(d.id)?.effectiveHubId ?? null,
+        orderLimit: r?.orderLimit ?? DEFAULT_ORDER_LIMIT,
+        present: !!r?.present && !!r.attendanceDate && ymdOf(r.attendanceDate) === today,
+      };
+    });
   }
 
   // =====================================================================
@@ -189,7 +188,8 @@ export class DriverDispatchService implements OnModuleInit, OnModuleDestroy {
     const min = istMinutesNow(now);
     const present = await this.presentDrivers(today);
     const presentHubs = new Set<number | null>();
-    for (const p of present) presentHubs.add(await this.driverHubs.effectiveHubId(p.driverId));
+    const hubOf = await this.driverHubs.resolve(present.map((p) => p.driverId));
+    for (const p of present) presentHubs.add(hubOf.get(p.driverId)?.effectiveHubId ?? null);
 
     const sets: { setNumber: number; startsAt: number; orders: OrderWithRelations[] }[] = [];
     for (const set of await this.sets()) {
@@ -397,16 +397,18 @@ export class DriverDispatchService implements OnModuleInit, OnModuleDestroy {
   /** Drivers in the queue of this set who could take some of its orders right now, in queue order */
   private async eligibleQueue(set: DispatchSet, today: string, now: Date, pool: OrderWithRelations[]) {
     const join = this.instantOf(set.joinDeadline, now);
-    const refused = await this.refusedDrivers(set, today, now);
-    const out: { driverId: string; capacity: number; orders: OrderWithRelations[] }[] = [];
-    for (const d of await this.presentDrivers(today)) {
-      if (d.presentAt! > join || refused.has(d.driverId)) continue;
-      const capacity = d.orderLimit - (await this.taken(d.driverId, set, today));
-      if (capacity <= 0) continue;
-      const orders = (await this.forHub(d.driverId, pool)).slice(0, capacity);
-      if (orders.length) out.push({ driverId: d.driverId, capacity, orders });
-    }
-    return out;
+    const [refused, present] = await Promise.all([this.refusedDrivers(set, today, now), this.presentDrivers(today)]);
+    const rows = await Promise.all(
+      present
+        .filter((d) => d.presentAt! <= join && !refused.has(d.driverId))
+        .map(async (d) => {
+          const [taken, mine] = await Promise.all([this.taken(d.driverId, set, today), this.forHub(d.driverId, pool)]);
+          const capacity = d.orderLimit - taken;
+          const orders = mine.slice(0, Math.max(capacity, 0));
+          return capacity > 0 && orders.length ? { driverId: d.driverId, capacity, orders } : null;
+        }),
+    );
+    return rows.filter((r): r is { driverId: string; capacity: number; orders: OrderWithRelations[] } => !!r); // queue order kept
   }
 
   private async offerSet(set: DispatchSet, today: string, now: Date) {
@@ -495,25 +497,53 @@ export class DriverDispatchService implements OnModuleInit, OnModuleDestroy {
   // =====================================================================
 
   async available(driverId: string): Promise<{ setNumber: number; capacity: number; orders: OrderWithRelations[] }[]> {
-    const att = await this.getAttendance(driverId);
-    if (!att.present || !att.presentAt) return [];
-    const now = new Date();
-    const today = istToday(now);
-    const out: { setNumber: number; capacity: number; orders: OrderWithRelations[] }[] = [];
-    for (const set of this.openSets(await this.sets(), now)) {
-      const pool = await this.pool(set, today, now);
-      if (!pool.length) continue;
-      const late = att.presentAt > this.instantOf(set.joinDeadline, now);
-      const queueCanTake = !late && (await this.liveOfferExists(set, today, now));
-      const someoneInQueue = (await this.eligibleQueue(set, today, now, pool)).length > 0;
-      // the queue goes first: self-pick is for late drivers, or once nobody in the queue can take the orders
-      if (!late && (queueCanTake || someoneInQueue)) continue;
-      const capacity = att.orderLimit - (await this.taken(driverId, set, today));
-      if (capacity <= 0) continue;
-      const orders = await this.forHub(driverId, pool);
-      if (orders.length) out.push({ setNumber: set.number, capacity, orders });
+    // timing: how long each step takes, logged once per call (warn when the whole call is slow)
+    const t0 = Date.now();
+    const steps: string[] = [];
+    const lap = <T>(name: string, p: Promise<T>): Promise<T> => {
+      const s = Date.now();
+      return p.finally(() => steps.push(`${name}=${Date.now() - s}ms`));
+    };
+    let result = 0;
+    try {
+      // independent lookups run together: the driver's phone waits for the slowest one, not for the sum of all of them
+      const [att, allSets] = await Promise.all([lap('attendance', this.getAttendance(driverId)), lap('sets', this.sets())]);
+      if (!att.present || !att.presentAt) return [];
+      const now = new Date();
+      const today = istToday(now);
+      const open = this.openSets(allSets, now);
+      if (!open.length) return [];
+      const hub = await lap('hub', this.driverHubs.effectiveHubId(driverId));
+
+      const groups = await Promise.all(
+        open.map(async (set) => {
+          const n = `set${set.number}`;
+          const pool = await lap(`${n}.pool`, this.pool(set, today, now));
+          if (!pool.length) return null;
+          const late = att.presentAt! > this.instantOf(set.joinDeadline, now);
+          if (!late) {
+            // the queue goes first: self-pick is for late drivers, or once nobody in the queue can take the orders
+            const [queueCanTake, queue] = await Promise.all([
+              lap(`${n}.liveOffer`, this.liveOfferExists(set, today, now)),
+              lap(`${n}.queue`, this.eligibleQueue(set, today, now, pool)),
+            ]);
+            if (queueCanTake || queue.length) return null;
+          }
+          const capacity = att.orderLimit - (await lap(`${n}.taken`, this.taken(driverId, set, today)));
+          if (capacity <= 0) return null;
+          const orders = hub == null ? pool : pool.filter((o) => o.hubId == null || o.hubId === hub);
+          return orders.length ? { setNumber: set.number, capacity, orders } : null;
+        }),
+      );
+      const out = groups.filter((g): g is { setNumber: number; capacity: number; orders: OrderWithRelations[] } => !!g);
+      result = out.reduce((n, g) => n + g.orders.length, 0);
+      return out;
+    } finally {
+      const total = Date.now() - t0;
+      const line = `available driver=${driverId} total=${total}ms orders=${result} [${steps.join(' ')}]`;
+      if (total > 1000) this.logger.warn(line);
+      else this.logger.log(line);
     }
-    return out;
   }
 
   async claim(driverId: string, orderIds: string[]) {

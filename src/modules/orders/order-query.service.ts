@@ -289,8 +289,9 @@ export class OrderQueryService {
     });
   }
 
-  async completedForDriver(driverId: string, skip: number, take: number) {
-    const where: Prisma.OrderWhereInput = { driverId, status: { in: ['DELIVERED', 'FAILED'] } };
+  async completedForDriver(driverId: string, skip: number, take: number, from?: string) {
+    // `from`: only what finished on or after that day (India time), so "today" is one small request instead of paging back
+    const where: Prisma.OrderWhereInput = { driverId, status: { in: ['DELIVERED', 'FAILED'] }, ...(from ? { updatedAt: { gte: new Date(`${from}T00:00:00+05:30`) } } : {}) };
     const [items, total] = await this.prisma.$transaction([
       this.prisma.order.findMany({ where, include: ORDER_INCLUDE, orderBy: { updatedAt: 'desc' }, skip, take }),
       this.prisma.order.count({ where }),

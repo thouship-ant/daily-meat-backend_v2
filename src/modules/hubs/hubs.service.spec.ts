@@ -70,7 +70,7 @@ describe('HubsService rules', () => {
   });
 
   it('early-order discount: Rs. off the delivery fee by order value, only before the cut-off time', () => {
-    const h = hub({ earlyCutoffTime: '06:00', earlyDiscountTiers: [{ minOrder: 299, off: 10 }, { minOrder: 599, off: 20 }] });
+    const h = hub({ deliveryFeeStrategy: 'distance', earlyCutoffTime: '06:00', earlyDiscountTiers: [{ minOrder: 299, off: 10 }, { minOrder: 599, off: 20 }] });
     const off = (subtotal: number, deliveryFee: number, minutesNow: number) => svc.earlyDiscount(h, { subtotal, deliveryFee, minutesNow });
     expect(off(400, 40, 5 * 60)).toBe(10);
     expect(off(700, 40, 5 * 60 + 59)).toBe(20);
@@ -79,6 +79,7 @@ describe('HubsService rules', () => {
     expect(off(700, 0, 5 * 60)).toBe(0); // free delivery: nothing to take off
     expect(off(700, 40, 6 * 60)).toBe(0); // at / after the cut-off
     expect(svc.earlyDiscount(h, { subtotal: 700, deliveryFee: 40, minutesNow: 12 * 60, daysAhead: 1 })).toBe(20); // for tomorrow: placed before the cut-off on that day
+    expect(svc.earlyDiscount({ ...h, deliveryFeeStrategy: 'amount' }, { subtotal: 700, deliveryFee: 40, minutesNow: 60 })).toBe(0); // a flat-fee hub: no early discount
     expect(svc.earlyDiscount(hub({ earlyDiscountTiers: [] }), { subtotal: 700, deliveryFee: 40, minutesNow: 60 })).toBe(0);
   });
 

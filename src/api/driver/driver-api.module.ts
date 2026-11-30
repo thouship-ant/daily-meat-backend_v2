@@ -23,7 +23,7 @@ import { toUserView } from '../../modules/users/user.mapper';
 import { UsersModule } from '../../modules/users/users.module';
 import { UsersService } from '../../modules/users/users.service';
 import { ChangePasswordDto, LogoutDto, PushTokenDto, RefreshTokenDto, StaffLoginDto } from '../shared/shared.dto';
-import { AdminAssignDto, AttendanceDto, OrderLimitDto, BulkOrdersDto, ChooseHubDto, DriverInterestDto, FailDeliveryDto, InterestStatusQueryDto, KycDto, LocationDto, PayoutDto, VehicleDto } from './dto/driver.dto';
+import { AdminAssignDto, AttendanceDto, CompletedOrdersQueryDto, OrderLimitDto, BulkOrdersDto, ChooseHubDto, DriverInterestDto, FailDeliveryDto, InterestStatusQueryDto, KycDto, LocationDto, PayoutDto, VehicleDto } from './dto/driver.dto';
 
 const DRIVER_VIEW = { navigation: true } as const; // drivers get map links, never cost/profit
 
@@ -316,8 +316,8 @@ export class DriverOrdersController {
 
   @Get('orders/completed')
   @ApiOperation({ summary: 'My delivered / failed orders' })
-  async completed(@CurrentUser('id') driverId: string, @Query() page: PaginationDto) {
-    const { items, total } = await this.queries.completedForDriver(driverId, page.skip, page.limit);
+  async completed(@CurrentUser('id') driverId: string, @Query() page: CompletedOrdersQueryDto) {
+    const { items, total } = await this.queries.completedForDriver(driverId, page.skip, page.limit, page.from);
     return new Paginated(items.map((o) => presentOrder(o, DRIVER_VIEW)), total, page.page, page.limit);
   }
 

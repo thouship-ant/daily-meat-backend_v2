@@ -178,7 +178,8 @@ export class HubsService {
    * the order value reaches, never more than the fee itself. Nothing when the hub has no tiers, or the fee is already free.
    */
   earlyDiscount(hub: HubView, input: { subtotal: number; deliveryFee: number; minutesNow: number; daysAhead?: number }): number {
-    if (input.deliveryFee <= 0 || !hub.earlyDiscountTiers.length) return 0;
+    // only for a hub that charges delivery by distance
+    if (hub.deliveryFeeStrategy !== 'distance' || input.deliveryFee <= 0 || !hub.earlyDiscountTiers.length) return 0;
     const cutoff = toMinutes(hub.earlyCutoffTime);
     // the cut-off is on the delivery day: an order for a later day is placed before it, whatever the time now
     if (cutoff === null || ((input.daysAhead ?? 0) <= 0 && input.minutesNow >= cutoff)) return 0;

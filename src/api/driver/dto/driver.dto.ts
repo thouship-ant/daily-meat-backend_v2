@@ -2,7 +2,13 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsEmail, IsInt, Max, Min, IsLatitude, IsLongitude, IsNotEmpty, IsNumber, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
 
+import { PaginationDto } from '../../../common/dto/pagination.dto';
+
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+
+export class CompletedOrdersQueryDto extends PaginationDto {
+  @ApiPropertyOptional({ example: '2026-12-01', description: 'Only orders finished on or after this day (India time)' }) @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) from?: string;
+}
 
 export class FailDeliveryDto {
   @ApiProperty({ example: 'Customer not reachable' }) @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(250) reason: string;

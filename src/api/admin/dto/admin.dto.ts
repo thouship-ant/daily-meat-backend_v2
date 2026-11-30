@@ -348,9 +348,18 @@ export class BannerDto {
 
 // ---------- store ----------
 
+class EarlyDiscountTierDto {
+  @ApiProperty({ description: 'An order of at least this value (Rs.) ...' }) @IsNumber() @Min(0) minOrder: number;
+  @ApiProperty({ description: '... placed early gets this many Rs. off its delivery fee' }) @IsNumber() @Min(0) off: number;
+}
+
 class DistanceTierDto {
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) fromKm?: number;
   @ApiProperty() @IsNumber() @Min(0) upToKm: number;
-  @ApiProperty() @IsNumber() @Min(0) fee: number;
+  @ApiProperty({ description: 'Fee for an order below midFrom (or any order when midFee / freeFrom are not set)' }) @IsNumber() @Min(0) fee: number;
+  @ApiPropertyOptional({ description: 'Fee for an order from midFrom up to freeFrom' }) @IsOptional() @IsNumber() @Min(0) midFee?: number;
+  @ApiPropertyOptional({ description: 'Order value where midFee starts (default 299)' }) @IsOptional() @IsNumber() @Min(0) midFrom?: number;
+  @ApiPropertyOptional({ description: 'Order value from which delivery is free' }) @IsOptional() @IsNumber() @Min(0) freeFrom?: number;
 }
 
 export class HubDto {
@@ -363,6 +372,9 @@ export class HubDto {
   @ApiPropertyOptional({ type: [DistanceTierDto] }) @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => DistanceTierDto) distanceTiers?: DistanceTierDto[];
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) minOrderForFreeDelivery?: number;
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) deliveryFeeAmount?: number;
+  @ApiPropertyOptional({ description: 'Orders placed before this time (HH:MM, India time) get the early discount' }) @IsOptional() @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Use the 24-hour time HH:MM, for example 06:00.' }) earlyCutoffTime?: string;
+  @ApiPropertyOptional({ type: [EarlyDiscountTierDto] }) @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => EarlyDiscountTierDto) earlyDiscountTiers?: EarlyDiscountTierDto[];
+  @ApiPropertyOptional({ description: 'Packaging charge added to orders of a hub that charges delivery by distance' }) @IsOptional() @IsNumber() @Min(0) packagingChargeAmount?: number;
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) freeDeliveryDistanceKm?: number;
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) distanceDeliveryFeeAmount?: number;
   @ApiPropertyOptional({ enum: ['amount', 'distance'] }) @IsOptional() @IsIn(['amount', 'distance']) deliveryFeeStrategy?: string;

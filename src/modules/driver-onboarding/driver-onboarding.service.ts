@@ -7,7 +7,7 @@ import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import { StorageService } from '../../infrastructure/storage/storage.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { DigiLockerService } from './digilocker.service';
-import { isValidAadhaar, isValidVehicleYear, normalizeRegNo } from './validators';
+import { isValidAadhaar, isValidAccountNo, isValidIfsc, isValidUpi, isValidVehicleYear, normalizeRegNo } from './validators';
 
 export type DocumentKind = 'aadhaar_front' | 'aadhaar_back' | 'selfie';
 const DEAD_GATEWAY_STATES = ['EXPIRED', 'TERMINATED', 'TERMINATION_REQUESTED'];
@@ -157,6 +157,102 @@ export class DriverOnboardingService {
     return this.state(userId);
   }
 
+  // ---------- details of a working driver (vehicle, selfie, where the pay goes) ----------
+
+  /**
+   * The profile of a driver who is already working. A driver from before onboarding has none: one is made, already
+   * approved, so nothing changes for their orders. Such a driver paid no deposit online, so it is taken from the first
+   * settlement (the amount and the flag are kept for whoever settles).
+   */
+  private async workingProfile(userId: string): Promise<ProfileWithHub> {
+    let p = await this.mine(userId);
+    if (!p) {
+      await this.prisma.driverProfile.create({
+        data: { userId, status: 'APPROVED', depositAmount: this.offer().price, depositDeductFromSettlement: true },
+      });
+      p = await this.mine(userId);
+    } else if (p.status === 'APPROVED' && !p.depositPaid && !p.depositDeductFromSettlement) {
+      await this.prisma.driverProfile.update({ where: { userId }, data: { depositAmount: p.depositAmount || this.offer().price, depositDeductFromSettlement: true } });
+      p = await this.mine(userId);
+    }
+    if (!p) throw ApiException.notFound('Profile');
+    if (p.status !== 'APPROVED') throw ApiException.badRequest(ErrorCode.VALIDATION_FAILED, 'Finish your application first.');
+    return p;
+  }
+
+  async details(userId: string) {
+    const p = await this.workingProfile(userId);
+    const u = await this.prisma.user.findUnique({ where: { id: userId }, select: { hub: { select: { id: true, name: true } } } });
+    const hasVehicle = !!(p.vehicleModel && p.vehicleRegNo && p.vehicleYear);
+    const hasSelfie = !!p.selfieKey;
+    const hasPayout = !!p.payoutMethod && (p.payoutMethod === 'UPI' ? !!p.upiId : !!(p.bankAccountNo && p.bankIfsc));
+    const acc = p.bankAccountNo ?? '';
+    return {
+      status: p.status,
+      hub: p.hub ?? (u as any)?.hub ?? null,
+      kyc: { aadhaarLast4: p.aadhaarLast4, name: p.aadhaarName, verified: !!p.kycVerifiedAt || !!(p.aadhaarLast4 && p.aadhaarFrontKey) },
+      hasSelfie,
+      vehicle: { model: p.vehicleModel, regNo: p.vehicleRegNo, year: p.vehicleYear },
+      payout: {
+        method: p.payoutMethod,
+        upiId: p.upiId,
+        holderName: p.bankHolderName,
+        accountNo: acc || null,
+        accountLast4: acc ? acc.slice(-4) : null,
+        ifsc: p.bankIfsc,
+      },
+      deposit: {
+        paid: p.depositPaid,
+        amount: p.depositPaid ? p.depositAmount : p.depositAmount || this.offer().price,
+        deductFromSettlement: !p.depositPaid && p.depositDeductFromSettlement,
+        deducted: !!p.depositDeductedAt,
+      },
+      /** what the driver still has to give (the app reminds them once a day) */
+      missing: [!hasVehicle && 'vehicle', !hasSelfie && 'selfie', !hasPayout && 'payout'].filter(Boolean) as string[],
+    };
+  }
+
+  /** The driver may fill these in once; changing them afterwards goes through support. */
+  async saveDetailsVehicle(userId: string, dto: { model: string; regNo: string; year: number }) {
+    const p = await this.workingProfile(userId);
+    if (p.vehicleModel && p.vehicleRegNo) throw ApiException.badRequest(ErrorCode.VALIDATION_FAILED, 'Your vehicle is already on file. Contact support to change it.');
+    const model = dto.model.trim();
+    if (model.length < 2) throw ApiException.badRequest(ErrorCode.VALIDATION_FAILED, 'Enter the vehicle model.');
+    const regNo = normalizeRegNo(dto.regNo);
+    if (!regNo) throw ApiException.badRequest(ErrorCode.VALIDATION_FAILED, 'Enter a valid registration number, for example TN45AB1234.');
+    if (!isValidVehicleYear(Number(dto.year))) throw ApiException.badRequest(ErrorCode.VALIDATION_FAILED, 'Enter a valid year of manufacture.');
+    await this.prisma.driverProfile.update({ where: { userId }, data: { vehicleModel: model, vehicleRegNo: regNo, vehicleYear: Number(dto.year) } });
+    return this.details(userId);
+  }
+
+  async saveDetailsSelfie(userId: string, file?: Express.Multer.File) {
+    const p = await this.workingProfile(userId);
+    if (p.selfieKey) throw ApiException.badRequest(ErrorCode.VALIDATION_FAILED, 'Your selfie is already on file. Contact support to change it.');
+    if (!file) throw ApiException.badRequest(ErrorCode.VALIDATION_FAILED, 'Take a selfie to continue.');
+    const key = await this.storage.uploadPrivate(file, 'selfie');
+    await this.prisma.driverProfile.update({ where: { userId }, data: { selfieKey: key } });
+    return this.details(userId);
+  }
+
+  async savePayout(userId: string, dto: { method: 'UPI' | 'BANK'; upiId?: string; holderName?: string; accountNo?: string; ifsc?: string }) {
+    const p = await this.workingProfile(userId);
+    if (p.payoutMethod) throw ApiException.badRequest(ErrorCode.VALIDATION_FAILED, 'Your payment details are already on file. Contact support to change them.');
+    if (dto.method === 'UPI') {
+      const upi = (dto.upiId ?? '').trim().toLowerCase();
+      if (!isValidUpi(upi)) throw ApiException.badRequest(ErrorCode.VALIDATION_FAILED, 'Enter a valid UPI ID, for example name@okbank.');
+      await this.prisma.driverProfile.update({ where: { userId }, data: { payoutMethod: 'UPI', upiId: upi } });
+    } else {
+      const holder = (dto.holderName ?? '').trim();
+      const acc = (dto.accountNo ?? '').replace(/\s/g, '');
+      const ifsc = (dto.ifsc ?? '').trim().toUpperCase();
+      if (holder.length < 2) throw ApiException.badRequest(ErrorCode.VALIDATION_FAILED, 'Enter the account holder name.');
+      if (!isValidAccountNo(acc)) throw ApiException.badRequest(ErrorCode.VALIDATION_FAILED, 'Enter a valid bank account number (9 to 18 digits).');
+      if (!isValidIfsc(ifsc)) throw ApiException.badRequest(ErrorCode.VALIDATION_FAILED, 'Enter a valid IFSC code, for example SBIN0001234.');
+      await this.prisma.driverProfile.update({ where: { userId }, data: { payoutMethod: 'BANK', bankHolderName: holder, bankAccountNo: acc, bankIfsc: ifsc } });
+    }
+    return this.details(userId);
+  }
+
   // ---------- the starting deposit ----------
 
   /** Opens (or reuses) a payment session for the deposit. Returns what the app's payment sheet needs. */
@@ -249,7 +345,7 @@ export class DriverOnboardingService {
     const [rows, total] = await this.prisma.$transaction([
       this.prisma.driverProfile.findMany({
         where,
-        include: { user: { select: { id: true, name: true, phone: true } }, hub: { select: { id: true, name: true } } },
+        include: { user: { select: { id: true, name: true, phone: true, hub: { select: { id: true, name: true } } } }, hub: { select: { id: true, name: true } } },
         orderBy: [{ submittedAt: 'asc' }],
         skip: opts.skip,
         take: opts.take,
@@ -272,13 +368,13 @@ export class DriverOnboardingService {
   async adminDetail(userId: string) {
     const p = await this.prisma.driverProfile.findUnique({
       where: { userId },
-      include: { user: { select: { id: true, name: true, phone: true, email: true } }, hub: { select: { id: true, name: true } } },
+      include: { user: { select: { id: true, name: true, phone: true, email: true, hub: { select: { id: true, name: true } } } }, hub: { select: { id: true, name: true } } },
     });
     if (!p) throw ApiException.notFound('Application');
     return this.adminView(p);
   }
 
-  private adminView(p: DriverProfile & { user: { id: string; name: string | null; phone: string | null; email?: string | null }; hub: { id: number; name: string } | null }) {
+  private adminView(p: DriverProfile & { user: { id: string; name: string | null; phone: string | null; email?: string | null; hub?: { id: number; name: string } | null }; hub: { id: number; name: string } | null }) {
     return {
       userId: p.userId,
       name: p.user.name,
@@ -289,10 +385,11 @@ export class DriverOnboardingService {
       submittedAt: p.submittedAt,
       reviewedAt: p.reviewedAt,
       rejectReason: p.rejectReason,
-      hub: p.hub,
+      hub: p.hub ?? p.user.hub ?? null,
       kyc: { method: p.kycMethod, aadhaarLast4: p.aadhaarLast4, nameOnCard: p.aadhaarName, verified: !!p.kycVerifiedAt },
       vehicle: { model: p.vehicleModel, regNo: p.vehicleRegNo, year: p.vehicleYear },
-      deposit: { paid: p.depositPaid, amount: p.depositAmount, paidAt: p.depositPaidAt, reference: p.depositGatewayId },
+      deposit: { paid: p.depositPaid, amount: p.depositAmount, paidAt: p.depositPaidAt, reference: p.depositGatewayId, deductFromSettlement: !p.depositPaid && p.depositDeductFromSettlement },
+      payout: { method: p.payoutMethod, upiId: p.upiId, holderName: p.bankHolderName, accountNo: p.bankAccountNo, ifsc: p.bankIfsc },
       documents: { aadhaarFront: !!p.aadhaarFrontKey, aadhaarBack: !!p.aadhaarBackKey, selfie: !!p.selfieKey },
     };
   }

@@ -23,7 +23,7 @@ import { toUserView } from '../../modules/users/user.mapper';
 import { UsersModule } from '../../modules/users/users.module';
 import { UsersService } from '../../modules/users/users.service';
 import { ChangePasswordDto, LogoutDto, PushTokenDto, RefreshTokenDto, StaffLoginDto } from '../shared/shared.dto';
-import { AdminAssignDto, AttendanceDto, OrderLimitDto, BulkOrdersDto, ChooseHubDto, DriverInterestDto, FailDeliveryDto, InterestStatusQueryDto, KycDto, LocationDto, VehicleDto } from './dto/driver.dto';
+import { AdminAssignDto, AttendanceDto, OrderLimitDto, BulkOrdersDto, ChooseHubDto, DriverInterestDto, FailDeliveryDto, InterestStatusQueryDto, KycDto, LocationDto, PayoutDto, VehicleDto } from './dto/driver.dto';
 
 const DRIVER_VIEW = { navigation: true } as const; // drivers get map links, never cost/profit
 
@@ -97,6 +97,31 @@ export class DriverOnboardingController {
   @ApiOperation({ summary: 'Where I am in the onboarding (steps, saved details, deposit offer, hubs). `required: false` = nothing to do.' })
   state(@CurrentUser('id') id: string) {
     return this.onboarding.state(id);
+  }
+
+  @Get('details')
+  @ApiOperation({ summary: 'My details on file (home hub, vehicle, selfie, payment details, deposit) and what is still missing' })
+  details(@CurrentUser('id') id: string) {
+    return this.onboarding.details(id);
+  }
+
+  @Put('details/vehicle')
+  @ApiOperation({ summary: 'A working driver adds the vehicle details (once)' })
+  detailsVehicle(@CurrentUser('id') id: string, @Body() dto: VehicleDto) {
+    return this.onboarding.saveDetailsVehicle(id, dto);
+  }
+
+  @Post('details/selfie')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('image', { limits: { fileSize: MAX_IMAGE_BYTES } }))
+  detailsSelfie(@CurrentUser('id') id: string, @UploadedFile() file?: Express.Multer.File) {
+    return this.onboarding.saveDetailsSelfie(id, file);
+  }
+
+  @Put('details/payout')
+  @ApiOperation({ summary: 'Where my earnings are paid: UPI ID or bank account (once)' })
+  detailsPayout(@CurrentUser('id') id: string, @Body() dto: PayoutDto) {
+    return this.onboarding.savePayout(id, dto);
   }
 
   @Put('kyc')

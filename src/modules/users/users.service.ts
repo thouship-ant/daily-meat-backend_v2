@@ -62,6 +62,7 @@ export class UsersService {
           name: true,
           phone: true,
           email: true,
+          hubId: true,
           isActive: true,
           tokensValidAfter: true,
         },

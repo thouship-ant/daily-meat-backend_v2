@@ -44,6 +44,44 @@ describe('HubsService rules', () => {
     expect(svc.calculateDeliveryFee(h, { subtotal: 100, latitude: 13.15, longitude: 80.3 })).toBe(50); // ~8 km
   });
 
+  it('distance + order value: the fee follows the band and the basket (0-4 / 4-8 / 8-12 km)', () => {
+    const h = hub({
+      deliveryFeeStrategy: 'distance',
+      distanceTiers: [
+        { fromKm: 0, upToKm: 4, fee: 40, midFee: 25, freeFrom: 599 },
+        { fromKm: 4, upToKm: 8, fee: 60, midFee: 40, freeFrom: 899 },
+        { fromKm: 8, upToKm: 12, fee: 80, midFee: 60, freeFrom: 1299 },
+      ],
+    });
+    const at = (subtotal: number, latitude: number, longitude: number) => svc.calculateDeliveryFee(h, { subtotal, latitude, longitude });
+    // ~2.5 km
+    expect(at(298, 13.1, 80.28)).toBe(40);
+    expect(at(299, 13.1, 80.28)).toBe(25);
+    expect(at(598, 13.1, 80.28)).toBe(25);
+    expect(at(599, 13.1, 80.28)).toBe(0);
+    // ~6.7 km
+    expect(at(250, 13.14, 80.29)).toBe(60);
+    expect(at(500, 13.14, 80.29)).toBe(40);
+    expect(at(899, 13.14, 80.29)).toBe(0);
+    // ~10.6 km
+    expect(at(100, 13.17, 80.31)).toBe(80);
+    expect(at(1000, 13.17, 80.31)).toBe(60);
+    expect(at(1299, 13.17, 80.31)).toBe(0);
+  });
+
+  it('early-order discount: Rs. off the delivery fee by order value, only before the cut-off time', () => {
+    const h = hub({ earlyCutoffTime: '06:00', earlyDiscountTiers: [{ minOrder: 299, off: 10 }, { minOrder: 599, off: 20 }] });
+    const off = (subtotal: number, deliveryFee: number, minutesNow: number) => svc.earlyDiscount(h, { subtotal, deliveryFee, minutesNow });
+    expect(off(400, 40, 5 * 60)).toBe(10);
+    expect(off(700, 40, 5 * 60 + 59)).toBe(20);
+    expect(off(250, 40, 5 * 60)).toBe(0); // below the first tier
+    expect(off(700, 15, 5 * 60)).toBe(15); // never more than the fee
+    expect(off(700, 0, 5 * 60)).toBe(0); // free delivery: nothing to take off
+    expect(off(700, 40, 6 * 60)).toBe(0); // at / after the cut-off
+    expect(svc.earlyDiscount(h, { subtotal: 700, deliveryFee: 40, minutesNow: 12 * 60, daysAhead: 1 })).toBe(20); // for tomorrow: placed before the cut-off on that day
+    expect(svc.earlyDiscount(hub({ earlyDiscountTiers: [] }), { subtotal: 700, deliveryFee: 40, minutesNow: 60 })).toBe(0);
+  });
+
   it('opening hours include a 10 minute grace after closing', () => {
     expect(svc.isOpenNow(hub(), 8 * 60 + 59)).toBe(false);
     expect(svc.isOpenNow(hub(), 9 * 60)).toBe(true);

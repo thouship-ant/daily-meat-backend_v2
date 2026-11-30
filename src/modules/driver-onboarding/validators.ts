@@ -28,3 +28,7 @@ export function normalizeRegNo(raw: string): string | null {
 export function isValidVehicleYear(year: number, now = new Date()): boolean {
   return Number.isInteger(year) && year >= 1990 && year <= now.getFullYear() + 1;
 }
+
+export const isValidUpi = (raw: string) => /^[a-zA-Z0-9._-]{2,50}@[a-zA-Z]{2,30}$/.test(String(raw ?? '').trim());
+export const isValidIfsc = (raw: string) => /^[A-Z]{4}0[A-Z0-9]{6}$/.test(String(raw ?? '').trim().toUpperCase());
+export const isValidAccountNo = (raw: string) => /^\d{9,18}$/.test(String(raw ?? '').replace(/\s/g, ''));

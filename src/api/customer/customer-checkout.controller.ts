@@ -71,6 +71,9 @@ export class CustomerHubsController {
         freeDeliveryDistanceKm: shown.freeDeliveryDistanceKm,
         distanceDeliveryFeeAmount: shown.distanceDeliveryFeeAmount,
         distanceTiers: shown.distanceTiers,
+        packagingChargeAmount: shown.packagingChargeAmount,
+        earlyCutoffTime: shown.earlyCutoffTime,
+        earlyDiscountTiers: shown.earlyDiscountTiers,
         deliverablePincodes: shown.deliverablePincodes,
       },
     };

@@ -249,6 +249,10 @@ model Order {
   totalCost                Decimal?      @default(0) @map("total_cost") @db.Decimal(10, 2)
   totalProfit              Decimal?      @default(0) @map("total_profit") @db.Decimal(10, 2)
   deliveryCharge           Decimal       @default(0) @map("delivery_charge") @db.Decimal(10, 2)
+  /// charged on top of the subtotal when the hub charges delivery by distance
+  packagingCharge          Decimal       @default(0) @map("packaging_charge") @db.Decimal(10, 2)
+  /// Rs. taken off the delivery fee because the order was placed early (the delivery charge above is already reduced)
+  earlyDiscount            Decimal       @default(0) @map("early_discount") @db.Decimal(10, 2)
   status                   OrderStatus   @default(PENDING)
   driverId                 String?       @map("driver_id") @db.Uuid
   couponId                 String?       @map("coupon_id") @db.Uuid
@@ -357,6 +361,12 @@ model Hub {
   freeDeliveryDistanceKm    Float    @default(5) @map("free_delivery_distance_km")
   distanceDeliveryFeeAmount Float    @default(0) @map("distance_delivery_fee_amount")
   deliveryFeeStrategy       String   @default("amount") @map("delivery_fee_strategy")
+  /// added to every order of a hub whose delivery fee is by distance
+  packagingChargeAmount     Float    @default(20) @map("packaging_charge_amount")
+  /// an order placed before this time (HH:MM, India time) gets Rs. off its delivery fee by order value (see earlyDiscountTiers)
+  earlyCutoffTime           String   @default("06:00") @map("early_cutoff_time") @db.VarChar(5)
+  /// JSON-encoded [{minOrder, off}] list; empty = no early-order discount
+  earlyDiscountTiers        String?  @default("[]") @map("early_discount_tiers")
   storeStartTime            String?  @default("09:00") @map("store_start_time")
   storeCloseTime            String?  @default("22:00") @map("store_close_time")
   ordersPaused              Boolean  @default(false) @map("orders_paused")
@@ -478,6 +488,17 @@ model DriverProfile {
   depositCfOrderId  String?   @map("deposit_cf_order_id")
   depositSessionId  String?   @map("deposit_session_id")
   depositPaidAt     DateTime? @map("deposit_paid_at") @db.Timestamptz(6)
+
+  /// Drivers added by an admin did not pay online: the deposit is taken out of their first settlement
+  depositDeductFromSettlement Boolean   @default(false) @map("deposit_deduct_from_settlement")
+  depositDeductedAt           DateTime? @map("deposit_deducted_at") @db.Timestamptz(6)
+
+  /// Where the driver's earnings are paid: UPI or a bank account
+  payoutMethod   String? @map("payout_method") @db.VarChar(10)
+  upiId          String? @map("upi_id") @db.VarChar(80)
+  bankHolderName String? @map("bank_holder_name") @db.VarChar(100)
+  bankAccountNo  String? @map("bank_account_no") @db.VarChar(24)
+  bankIfsc       String? @map("bank_ifsc") @db.VarChar(11)
 
   submittedAt  DateTime? @map("submitted_at") @db.Timestamptz(6)
   reviewedAt   DateTime? @map("reviewed_at") @db.Timestamptz(6)

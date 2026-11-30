@@ -30,6 +30,8 @@ export interface AuthUser {
   name: string | null;
   phone: string | null;
   email: string | null;
+  /** the hub this account works for (Admin / Driver); null = none */
+  hubId?: number | null;
 }
 
 /** The authenticated user attached by the JWT strategy. */

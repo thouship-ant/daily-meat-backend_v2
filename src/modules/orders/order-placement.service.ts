@@ -90,8 +90,8 @@ export class OrderPlacementService {
     const created = await this.withOrderIdRetry(() =>
       this.prisma.$transaction(
         async (tx) => {
-          const pricing = await this.price(tx, user.id, items, hub, pin, input, paymentMethod, true);
-          const { lines, subtotal, totalCost, deliveryCharge, discount, total, validated } = pricing;
+          const pricing = await this.price(tx, user.id, items, hub, pin, input, paymentMethod, true, deliveryDate);
+          const { lines, subtotal, totalCost, deliveryCharge, earlyDiscount, packagingCharge, discount, total, validated } = pricing;
           const couponId = validated?.coupon.id ?? null;
           const couponCode = validated?.coupon.code ?? null;
 
@@ -106,6 +106,8 @@ export class OrderPlacementService {
               hub: { connect: { id: hub.id } },
               subtotalAmount: subtotal,
               deliveryCharge,
+              packagingCharge,
+              earlyDiscount,
               discountAmount: discount,
               totalAmount: total,
               totalCost,
@@ -189,10 +191,10 @@ export class OrderPlacementService {
     const items = this.mergeItems(input.items);
     if (!items.length) throw ApiException.badRequest(ErrorCode.EMPTY_ORDER, 'Order must contain at least one item.');
     const { hub, slot, deliveryDate, pin } = await this.prepare(user.id, input, await this.basketKind(items));
-    const p = await this.price(this.prisma, user.id, items, hub, pin, input, paymentMethod, false);
+    const p = await this.price(this.prisma, user.id, items, hub, pin, input, paymentMethod, false, deliveryDate);
     return {
       hubId: hub.id,
-      amounts: { subtotal: p.subtotal, deliveryCharge: p.deliveryCharge, discount: p.discount, total: p.total },
+      amounts: { subtotal: p.subtotal, deliveryCharge: p.deliveryCharge, packagingCharge: p.packagingCharge, earlyDiscount: p.earlyDiscount, discount: p.discount, total: p.total },
       freeDeliveryThreshold: hub.deliveryFeeStrategy === 'amount' ? hub.minOrderForFreeDelivery : null,
       coupon: p.validated ? { id: p.validated.coupon.id, code: p.validated.coupon.code } : null,
       schedule: { date: deliveryDate, slotId: slot?.id ?? null, slotLabel: slot?.label ?? null },
@@ -279,6 +281,7 @@ export class OrderPlacementService {
     input: PlaceOrderInput,
     paymentMethod: 'COD' | 'ONLINE',
     lock: boolean,
+    deliveryDate: string | null = null,
   ) {
     const variants = await db.productVariant.findMany({
       where: { id: { in: items.map((i) => i.variantId) } },
@@ -316,12 +319,18 @@ export class OrderPlacementService {
     subtotal = toMoney(subtotal);
     totalCost = toMoney(totalCost);
 
-    const deliveryCharge = this.hubs.calculateDeliveryFee(hub, {
+    const grossDelivery = this.hubs.calculateDeliveryFee(hub, {
       subtotal,
       latitude: pin?.latitude ?? null,
       longitude: pin?.longitude ?? null,
     });
-    const beforeDiscount = toMoney(subtotal + deliveryCharge);
+    // placed before the hub's early cut-off (India time): Rs. off the delivery fee by the order value
+    const daysAhead = deliveryDate ? Math.round((Date.parse(`${deliveryDate}T00:00:00Z`) - Date.parse(`${istToday()}T00:00:00Z`)) / 86_400_000) : 0;
+    const earlyDiscount = this.hubs.earlyDiscount(hub, { subtotal, deliveryFee: grossDelivery, minutesNow: istMinutesNow(), daysAhead });
+    const deliveryCharge = toMoney(grossDelivery - earlyDiscount);
+    // a hub that charges delivery by distance also charges for the packaging
+    const packagingCharge = hub.deliveryFeeStrategy === 'distance' ? toMoney(hub.packagingChargeAmount ?? 0) : 0;
+    const beforeDiscount = toMoney(subtotal + deliveryCharge + packagingCharge);
 
     let discount = 0;
     let validated: Awaited<ReturnType<CouponsService['validateOrThrow']>> | null = null;
@@ -343,7 +352,7 @@ export class OrderPlacementService {
         { limit: codMax, reason: 'PAY_ONLINE_FIRST' },
       );
     }
-    return { lines, subtotal, totalCost, deliveryCharge, discount, total, validated };
+    return { lines, subtotal, totalCost, deliveryCharge, earlyDiscount, packagingCharge, discount, total, validated };
   }
 
   // ---------- helpers ----------

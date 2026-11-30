@@ -88,7 +88,7 @@ export class NotificationsService {
    */
   async reportSlowDevice(
     userId: string,
-    report: { reason: 'app_frozen' | 'no_server_answer'; seconds: number; network?: string; appVersion?: string; platform?: string },
+    report: { reason: 'app_frozen' | 'no_server_answer' | 'stuck_request'; seconds: number; network?: string; appVersion?: string; platform?: string; trace?: string },
   ): Promise<{ sent: boolean }> {
     const now = Date.now();
     if (now - (this.slowReported.get(userId) ?? 0) < 30 * 60_000) return { sent: false };
@@ -97,12 +97,14 @@ export class NotificationsService {
 
     const user = await this.users.findById(userId);
     const who = `${user?.name || user?.phone || 'A user'} (${user?.role ?? 'user'})`;
-    const what = report.reason === 'app_frozen' ? 'the app froze' : 'the server did not answer';
+    const what = report.reason === 'app_frozen' ? 'the app froze' : report.reason === 'stuck_request' ? 'a request got no answer' : 'the server did not answer';
+    const { trace, ...shown } = report; // the trace is long: it goes to the server log, not into the push
+    if (trace) this.logger.warn(`device trace from ${who} (${report.reason}, ${Math.round(report.seconds)}s, ${report.platform ?? '?'} ${report.appVersion ?? '?'}):\n${trace}`);
     const net = report.network ? ` Network: ${report.network}.` : '';
     await this.toSuperAdmins({
       title: 'Phone slow / hanging',
       body: `${who}: ${what} for about ${Math.round(report.seconds)} s and the app was restarted.${net}`,
-      data: { type: 'DEVICE_SLOW', userId, phone: user?.phone ?? null, ...report },
+      data: { type: 'DEVICE_SLOW', userId, phone: user?.phone ?? null, ...shown },
       event: 'deviceSlow',
     });
     return { sent: true };

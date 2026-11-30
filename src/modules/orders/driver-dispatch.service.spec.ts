@@ -10,7 +10,7 @@ const SLOTS = [
 /** 2026-11-26 at the given IST time as a Date */
 const at = (hh: number, mm: number) => new Date(Date.UTC(2026, 10, 26, hh, mm) - 330 * 60_000);
 
-function build(opts: { attendance: any[]; orders: any[]; taken?: Record<string, number> }) {
+function build(opts: { attendance: any[]; orders: any[]; taken?: Record<string, number>; demand?: number }) {
   const offers: any[] = [];
   const prisma: any = {
     deliverySlot: { findMany: async () => SLOTS },
@@ -28,6 +28,7 @@ function build(opts: { attendance: any[]; orders: any[]; taken?: Record<string, 
     order: {
       findMany: async () => opts.orders,
       count: async ({ where }: any) => opts.taken?.[where.driverId] ?? 0,
+      groupBy: async () => [{ hubId: null, _count: { _all: opts.demand ?? opts.orders.length } }],
     },
   };
   const emitted: any[] = [];
@@ -86,6 +87,26 @@ describe('DriverDispatchService', () => {
     const { svc, offers } = build({ attendance: [driver('late', 9, 10)], orders: [order('o1')] });
     await svc.tick(at(9, 15));
     expect(offers).toHaveLength(0); // 9:10 is later than 9:00 (30 min before the 9:30 slot)
+  });
+
+  it('raises the limit when the orders are more than the present drivers can carry', async () => {
+    // 2 drivers with a limit of 3 carry 6; 12 orders in the set: each driver now takes 6
+    const { svc, offers } = build({
+      attendance: [driver('a', 6, 50, 3), driver('b', 7, 0, 3)],
+      orders: Array.from({ length: 12 }, (_, i) => order(`o${i}`)),
+    });
+    await svc.tick(at(7, 20));
+    expect(offers[0].driverId).toBe('a');
+    expect(offers[0].orderIds).toHaveLength(6);
+  });
+
+  it('keeps the set limit when the drivers can carry every order', async () => {
+    const { svc, offers } = build({
+      attendance: [driver('a', 6, 50, 3), driver('b', 7, 0, 3)],
+      orders: Array.from({ length: 5 }, (_, i) => order(`o${i}`)),
+    });
+    await svc.tick(at(7, 20));
+    expect(offers[0].orderIds).toHaveLength(3);
   });
 
   it('keeps one live offer per set at a time', async () => {

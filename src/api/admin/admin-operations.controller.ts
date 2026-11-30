@@ -56,6 +56,7 @@ export class AdminDashboardController {
     private readonly queries: OrderQueryService,
     private readonly users: UsersService,
     private readonly hubs: HubsService,
+    private readonly driverHubs: DriverHubsService,
   ) {}
 
   @Get()
@@ -65,7 +66,8 @@ export class AdminDashboardController {
     const [d, customers, drivers] = await Promise.all([
       this.queries.dashboard(q.filter, q.startDate, q.endDate, q.hubId),
       this.users.listByRole('CUSTOMER', { skip: 0, take: 1, extraWhere: scope }),
-      this.users.listByRole('DRIVER', { skip: 0, take: 1 }),
+      // one hub: only the drivers working for it today
+      this.users.listByRole('DRIVER', { skip: 0, take: 1, extraWhere: q.hubId != null ? this.driverHubs.whereWorkingFor(q.hubId) : undefined }),
     ]);
     return {
       revenue: d.revenue,
@@ -305,8 +307,10 @@ export class AdminOrdersController {
   }
 
   @Get(':id')
-  async get(@Param('id') id: string) {
+  async get(@Param('id') id: string, @CurrentUser('role') role: string, @CurrentUser('hubId') myHub: number | null) {
     const order = await this.queries.getForAdmin(id);
+    // an Admin who works for a hub opens that hub's orders only
+    if (role === 'ADMIN' && myHub != null && order.hubId != null && order.hubId !== myHub) throw ApiException.notFound('Order');
     return { ...presentOrder(order, ADMIN_VIEW), allowedNextStatuses: allowedNext(order.status, 'ADMIN') };
   }
 
@@ -554,7 +558,22 @@ export class AdminCustomersController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Customer profile with recent orders' })
-  async get(@Param('id', ParseUUIDPipe) id: string, @Query() q: CustomerDetailQueryDto) {
+  async get(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() q: CustomerDetailQueryDto,
+    @CurrentUser('role') role: string,
+    @CurrentUser('hubId') myHub: number | null,
+  ) {
+    if (role === 'ADMIN' && myHub != null) {
+      // an Admin who works for a hub opens that hub's customers only: inside its pincodes, or with an order in the hub
+      const inHub = await this.hubs.customerScope(myHub);
+      const { total } = await this.users.listByRole('CUSTOMER', {
+        skip: 0,
+        take: 1,
+        extraWhere: { AND: [{ id }, { OR: [inHub ?? {}, { orders: { some: { hubId: myHub } } }] }] },
+      });
+      if (!total) throw ApiException.notFound('Customer');
+    }
     const user = await this.users.getById(id);
     const before = q.before ? new Date(q.before) : null;
     const [{ items, total }, activity, saved, ordersBefore, deliveredProfit] = await Promise.all([

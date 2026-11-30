@@ -6,15 +6,31 @@ import { distanceKm } from '../../common/utils/geo';
 import { CacheService } from '../../infrastructure/cache/cache.service';
 import { PrismaService, Tx } from '../../infrastructure/prisma/prisma.service';
 
+/**
+ * One distance band. `fee` is the delivery fee for a small order. With `midFee` / `freeFrom` the fee also follows the order
+ * value: below `midFrom` (default Rs. 299) it is `fee`, from `midFrom` up to `freeFrom` it is `midFee`, from `freeFrom` it is free.
+ */
 export interface DistanceTier {
+  fromKm?: number;
   upToKm: number;
   fee: number;
+  midFee?: number;
+  midFrom?: number;
+  freeFrom?: number;
 }
+export const DEFAULT_MID_FROM = 299;
 
 /** A hub with its JSON-in-TEXT columns decoded. */
-export interface HubView extends Omit<Hub, 'deliverablePincodes' | 'distanceTiers'> {
+/** An order of at least `minOrder` placed early gets Rs. `off` taken off its delivery fee */
+export interface EarlyDiscountTier {
+  minOrder: number;
+  off: number;
+}
+
+export interface HubView extends Omit<Hub, 'deliverablePincodes' | 'distanceTiers' | 'earlyDiscountTiers'> {
   deliverablePincodes: string[];
   distanceTiers: DistanceTier[];
+  earlyDiscountTiers: EarlyDiscountTier[];
 }
 
 export interface DeliveryFeeInput {
@@ -44,6 +60,7 @@ export class HubsService {
       ...hub,
       deliverablePincodes: parseJson<string[]>(hub.deliverablePincodes, []).map(String),
       distanceTiers: normalizeTiers(parseJson<unknown[]>(hub.distanceTiers, [])),
+      earlyDiscountTiers: normalizeEarlyTiers(parseJson<unknown[]>(hub.earlyDiscountTiers, [])),
     };
   }
 
@@ -156,6 +173,19 @@ export class HubsService {
     return minutesNow >= open && minutesNow <= close + closeGraceMinutes;
   }
 
+  /**
+   * Rs. off the delivery fee for an order placed before the hub's cut-off time on the delivery day (India time; an order for a later day is always before it): the biggest `off` among the tiers
+   * the order value reaches, never more than the fee itself. Nothing when the hub has no tiers, or the fee is already free.
+   */
+  earlyDiscount(hub: HubView, input: { subtotal: number; deliveryFee: number; minutesNow: number; daysAhead?: number }): number {
+    if (input.deliveryFee <= 0 || !hub.earlyDiscountTiers.length) return 0;
+    const cutoff = toMinutes(hub.earlyCutoffTime);
+    // the cut-off is on the delivery day: an order for a later day is placed before it, whatever the time now
+    if (cutoff === null || ((input.daysAhead ?? 0) <= 0 && input.minutesNow >= cutoff)) return 0;
+    const tier = hub.earlyDiscountTiers.filter((t) => input.subtotal >= t.minOrder).sort((a, b) => b.minOrder - a.minOrder)[0];
+    return tier ? Math.min(toMoney(tier.off), toMoney(input.deliveryFee)) : 0;
+  }
+
   calculateDeliveryFee(hub: HubView, input: DeliveryFeeInput): number {
     const subtotal = toMoney(input.subtotal);
 
@@ -163,9 +193,12 @@ export class HubsService {
       if (input.latitude == null || input.longitude == null) return toMoney(hub.distanceDeliveryFeeAmount);
       const km = distanceKm(input.latitude, input.longitude, hub.latitude, hub.longitude);
       if (hub.distanceTiers.length) {
-        const tier = [...hub.distanceTiers].sort((a, b) => a.upToKm - b.upToKm).find((t) => km <= t.upToKm);
-        if (tier) return toMoney(tier.fee);
-        return toMoney(hub.distanceTiers[hub.distanceTiers.length - 1].fee);
+        const sorted = [...hub.distanceTiers].sort((a, b) => a.upToKm - b.upToKm);
+        // beyond the last band the last band's fees apply
+        const tier = sorted.find((t) => km <= t.upToKm) ?? sorted[sorted.length - 1];
+        if (tier.freeFrom != null && subtotal >= tier.freeFrom) return 0;
+        if (tier.midFee != null && subtotal >= (tier.midFrom ?? DEFAULT_MID_FROM)) return toMoney(tier.midFee);
+        return toMoney(tier.fee);
       }
       return km <= hub.freeDeliveryDistanceKm ? 0 : toMoney(hub.distanceDeliveryFeeAmount);
     }
@@ -226,11 +259,12 @@ export class HubsService {
   }
 
   private encode(data: HubWriteInput): Prisma.HubUpdateInput {
-    const { deliverablePincodes, distanceTiers, ...rest } = data;
+    const { deliverablePincodes, distanceTiers, earlyDiscountTiers, ...rest } = data;
     return {
       ...rest,
       ...(deliverablePincodes ? { deliverablePincodes: JSON.stringify(cleanPincodes(deliverablePincodes)) } : {}),
       ...(distanceTiers ? { distanceTiers: JSON.stringify(distanceTiers) } : {}),
+      ...(earlyDiscountTiers ? { earlyDiscountTiers: JSON.stringify(normalizeEarlyTiers(earlyDiscountTiers)) } : {}),
     };
   }
 }
@@ -245,6 +279,9 @@ export interface HubWriteInput {
   distanceTiers?: DistanceTier[];
   minOrderForFreeDelivery?: number;
   deliveryFeeAmount?: number;
+  packagingChargeAmount?: number;
+  earlyCutoffTime?: string;
+  earlyDiscountTiers?: EarlyDiscountTier[];
   freeDeliveryDistanceKm?: number;
   distanceDeliveryFeeAmount?: number;
   deliveryFeeStrategy?: string;
@@ -277,9 +314,28 @@ function toMinutes(hhmm?: string | null): number | null {
 /** v1 stored tiers with loose keys; accept the common spellings and normalise. */
 function normalizeTiers(raw: unknown[]): DistanceTier[] {
   return raw
-    .map((t: any) => ({
-      upToKm: Number(t?.upToKm ?? t?.up_to_km ?? t?.max_km ?? t?.maxKm ?? t?.distance_km ?? t?.km),
-      fee: Number(t?.fee ?? t?.amount ?? t?.charge ?? t?.price),
-    }))
+    .map((t: any) => {
+      const opt = (v: unknown) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? undefined : Number(v));
+      const tier: DistanceTier = {
+        upToKm: Number(t?.upToKm ?? t?.up_to_km ?? t?.max_km ?? t?.maxKm ?? t?.distance_km ?? t?.km),
+        fee: Number(t?.fee ?? t?.amount ?? t?.charge ?? t?.price),
+      };
+      const fromKm = opt(t?.fromKm ?? t?.from_km ?? t?.min_km ?? t?.minKm);
+      const midFee = opt(t?.midFee ?? t?.mid_fee);
+      const midFrom = opt(t?.midFrom ?? t?.mid_from);
+      const freeFrom = opt(t?.freeFrom ?? t?.free_from);
+      if (fromKm !== undefined) tier.fromKm = fromKm;
+      if (midFee !== undefined) tier.midFee = midFee;
+      if (midFrom !== undefined) tier.midFrom = midFrom;
+      if (freeFrom !== undefined) tier.freeFrom = freeFrom;
+      return tier;
+    })
     .filter((t) => Number.isFinite(t.upToKm) && Number.isFinite(t.fee));
+}
+
+function normalizeEarlyTiers(raw: unknown[]): EarlyDiscountTier[] {
+  return (raw ?? [])
+    .map((t: any) => ({ minOrder: Number(t?.minOrder ?? t?.min_order), off: Number(t?.off ?? t?.discount ?? t?.amount) }))
+    .filter((t) => Number.isFinite(t.minOrder) && Number.isFinite(t.off) && t.minOrder >= 0 && t.off > 0)
+    .sort((a, b) => a.minOrder - b.minOrder);
 }

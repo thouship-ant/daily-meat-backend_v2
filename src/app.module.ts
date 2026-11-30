@@ -14,6 +14,7 @@ import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
+import { AdminHubScopeInterceptor } from './common/interceptors/admin-hub-scope.interceptor';
 import { envValidationSchema } from './config/env.validation';
 import { CacheModule } from './infrastructure/cache/cache.module';
 import { MessagingModule } from './infrastructure/messaging/messaging.module';
@@ -66,6 +67,7 @@ function flatten(errors: ValidationError[], parent = ''): Array<{ field: string;
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
+    { provide: APP_INTERCEPTOR, useClass: AdminHubScopeInterceptor },
     { provide: APP_INTERCEPTOR, useClass: ResponseInterceptor },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
     {

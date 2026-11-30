@@ -60,11 +60,12 @@ export class DeleteAccountDto {
 }
 
 export class SlowReportDto {
-  @ApiProperty({ enum: ['app_frozen', 'no_server_answer'] }) @IsIn(['app_frozen', 'no_server_answer']) reason: 'app_frozen' | 'no_server_answer';
+  @ApiProperty({ enum: ['app_frozen', 'no_server_answer', 'stuck_request'] }) @IsIn(['app_frozen', 'no_server_answer', 'stuck_request']) reason: 'app_frozen' | 'no_server_answer' | 'stuck_request';
   @ApiProperty({ description: 'How long the phone was hanging, in seconds' }) @Type(() => Number) @IsNumber() @Min(0) @Max(86400) seconds: number;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(60) network?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(30) appVersion?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(20) platform?: string;
+  @ApiPropertyOptional({ description: 'What the app was doing just before: requests waiting, token refresh, page changes (paths only)' }) @IsOptional() @IsString() @MaxLength(6000) trace?: string;
 }
 
 export class SwitchRoleDto {

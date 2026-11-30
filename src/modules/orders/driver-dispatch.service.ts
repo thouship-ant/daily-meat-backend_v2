@@ -19,6 +19,8 @@ const JOIN_BEFORE_LAST_SLOT_MIN = 30;
 const ASSIGN_PROMPT_BEFORE_MIN = 5;
 /** orders per set for a driver who has not set their own limit */
 const DEFAULT_ORDER_LIMIT = 10;
+/** When a set has more orders than the present drivers' limits add up to, the limit rises for the day (never past this) */
+const AUTO_LIMIT_MAX = Number(process.env.DRIVER_AUTO_LIMIT_MAX ?? 20);
 /** How long a driver has to accept an offer before it goes to the next present driver */
 const OFFER_TTL_SECONDS = Number(process.env.DRIVER_OFFER_TTL_SECONDS ?? 300);
 /** A driver who declined / let an offer run out is not offered the same set again for this long */
@@ -303,6 +305,47 @@ export class DriverDispatchService implements OnModuleInit, OnModuleDestroy {
       .sort((a, b) => (rank.get(a.deliverySlotId ?? '') ?? 99) - (rank.get(b.deliverySlotId ?? '') ?? 99));
   }
 
+  /**
+   * The limit rises with demand: when a set has more orders (for a hub) than the limits of the drivers present for that hub
+   * add up to, each of those drivers' limit becomes the share (orders / drivers), at most AUTO_LIMIT_MAX. A limit already
+   * higher stays; when the drivers can carry everything the limit is the one set for them. Returns the limit to use now.
+   */
+  private async limitFor(set: DispatchSet, today: string, present: { driverId: string; orderLimit: number }[]): Promise<(driverId: string, base: number) => number> {
+    try {
+      if (!present.length) return (_d, base) => base;
+      const [counts, hubs] = await Promise.all([
+        this.prisma.order.groupBy({
+          by: ['hubId'],
+          where: {
+            deliveryDate: dateOnly(today),
+            deliverySlotId: { in: set.slotIds },
+            status: { in: ['CONFIRMED', 'ASSIGNED', 'PICKED', 'OUT_FOR_DELIVERY', 'DELIVERED'] },
+          },
+          _count: { _all: true },
+        }),
+        this.driverHubs.resolve(present.map((d) => d.driverId)),
+      ]);
+      const noHub = counts.filter((c) => c.hubId == null).reduce((n, c) => n + c._count._all, 0);
+      const demandOf = (hubId: number | null) => (hubId == null ? counts.reduce((n, c) => n + c._count._all, 0) : (counts.find((c) => c.hubId === hubId)?._count._all ?? 0) + noHub);
+      const byHub = new Map<number | null, { driverId: string; orderLimit: number }[]>();
+      for (const d of present) {
+        const h = hubs.get(d.driverId)?.effectiveHubId ?? null;
+        byHub.set(h, [...(byHub.get(h) ?? []), d]);
+      }
+      const share = new Map<number | null, number>();
+      for (const [h, ds] of byHub) {
+        const demand = demandOf(h);
+        const capacity = ds.reduce((n, d) => n + d.orderLimit, 0);
+        if (demand > capacity) share.set(h, Math.min(AUTO_LIMIT_MAX, Math.ceil(demand / ds.length)));
+      }
+      const hubOf = new Map(present.map((d) => [d.driverId, hubs.get(d.driverId)?.effectiveHubId ?? null] as const));
+      return (driverId, base) => Math.max(base, share.get(hubOf.get(driverId) ?? null) ?? 0);
+    } catch (e) {
+      this.logger.warn(`could not work out the demand limit: ${(e as Error).message}`);
+      return (_d, base) => base;
+    }
+  }
+
   /** Orders the driver already carries (or delivered) in this set today */
   private async taken(driverId: string, set: DispatchSet, today: string): Promise<number> {
     return this.prisma.order.count({
@@ -328,7 +371,8 @@ export class DriverDispatchService implements OnModuleInit, OnModuleDestroy {
     if (incoming.length === 0) return;
 
     const sets = await this.sets();
-    const { orderLimit } = await this.getAttendance(driverId);
+    const { orderLimit: baseLimit } = await this.getAttendance(driverId);
+    const presentNow = await this.presentDrivers(istToday());
     const groups = new Map<string, { set: DispatchSet; date: Date; count: number }>();
     for (const o of incoming) {
       const set = sets.find((s) => s.slotIds.includes(o.deliverySlotId!));
@@ -340,6 +384,7 @@ export class DriverDispatchService implements OnModuleInit, OnModuleDestroy {
     }
     for (const g of groups.values()) {
       const already = await this.taken(driverId, g.set, ymdOf(g.date));
+      const orderLimit = (await this.limitFor(g.set, ymdOf(g.date), presentNow))(driverId, baseLimit);
       if (already + g.count > orderLimit) {
         throw ApiException.badRequest(
           'DRIVER_ORDER_LIMIT',
@@ -410,12 +455,13 @@ export class DriverDispatchService implements OnModuleInit, OnModuleDestroy {
   private async eligibleQueue(set: DispatchSet, today: string, now: Date, pool: OrderWithRelations[]) {
     const join = this.instantOf(set.joinDeadline, now);
     const [refused, present] = await Promise.all([this.refusedDrivers(set, today, now), this.presentDrivers(today)]);
+    const limitOf = await this.limitFor(set, today, present);
     const rows = await Promise.all(
       present
         .filter((d) => d.presentAt! <= join && !refused.has(d.driverId))
         .map(async (d) => {
           const [taken, mine] = await Promise.all([this.taken(d.driverId, set, today), this.forHub(d.driverId, pool)]);
-          const capacity = d.orderLimit - taken;
+          const capacity = limitOf(d.driverId, d.orderLimit) - taken;
           const orders = mine.slice(0, Math.max(capacity, 0));
           return capacity > 0 && orders.length ? { driverId: d.driverId, capacity, orders } : null;
         }),
@@ -541,7 +587,8 @@ export class DriverDispatchService implements OnModuleInit, OnModuleDestroy {
             ]);
             if (queueCanTake || queue.length) return null;
           }
-          const capacity = att.orderLimit - (await lap(`${n}.taken`, this.taken(driverId, set, today)));
+          const limitOf = await lap(`${n}.limit`, this.limitFor(set, today, await this.presentDrivers(today)));
+          const capacity = limitOf(driverId, att.orderLimit) - (await lap(`${n}.taken`, this.taken(driverId, set, today)));
           if (capacity <= 0) return null;
           const orders = hub == null ? pool : pool.filter((o) => o.hubId == null || o.hubId === hub);
           return orders.length ? { setNumber: set.number, capacity, orders } : null;

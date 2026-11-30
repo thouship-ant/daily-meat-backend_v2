@@ -48,6 +48,8 @@ export function presentOrder(o: OrderWithRelations, opts: PresentOptions = {}) {
       subtotal: num(o.subtotalAmount) ?? 0,
       discount: num(o.discountAmount) ?? 0,
       deliveryCharge: num(o.deliveryCharge) ?? 0,
+      packagingCharge: num(o.packagingCharge) ?? 0,
+      earlyDiscount: num(o.earlyDiscount) ?? 0,
       total: num(o.totalAmount) ?? 0,
       ...(opts.financials ? { totalCost: num(o.totalCost) ?? 0, totalProfit: num(o.totalProfit) ?? 0 } : {}),
     },

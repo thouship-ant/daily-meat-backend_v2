@@ -72,9 +72,16 @@ export class OrderAddressService {
         addressStreet: input.street.trim().slice(0, 255),
         addressCity: input.city.trim().slice(0, 255),
         addressPincode: input.pincode.trim(),
+        // the map pin belonged to the address the customer chose; typed-in text has no pin, so a stale one must not stay
+        ...(this.textChanged(order, input) ? { addressLatitude: null, addressLongitude: null } : {}),
         addressChangeRequestedAt: null,
       },
     });
+  }
+
+  private textChanged(order: Order, input: { street: string; city: string; pincode: string }) {
+    const n = (v: string) => v.trim().toLowerCase();
+    return n(order.addressStreet) !== n(input.street) || n(order.addressCity) !== n(input.city) || n(order.addressPincode) !== n(input.pincode);
   }
 
   /** Customer: send the order to another saved address (only after the shop asked, and before a driver has it). */

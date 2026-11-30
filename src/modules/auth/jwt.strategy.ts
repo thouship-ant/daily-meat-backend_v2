@@ -40,6 +40,6 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     // allowed: a role that has since been removed falls back to the primary role, so changes apply immediately.
     const allowed: Role[] = [user.role, ...(user.additionalRoles ?? [])];
     const role = payload.role && allowed.includes(payload.role) ? payload.role : user.role;
-    return { id: user.id, role, name: user.name, phone: user.phone, email: user.email };
+    return { id: user.id, role, name: user.name, phone: user.phone, email: user.email, hubId: user.hubId ?? null };
   }
 }

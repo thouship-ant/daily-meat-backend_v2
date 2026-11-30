@@ -59,6 +59,14 @@ export class VehicleDto {
   @ApiProperty({ example: 2021, description: 'Year of manufacture' }) @Type(() => Number) @IsInt() year: number;
 }
 
+export class PayoutDto {
+  @ApiProperty({ enum: ['UPI', 'BANK'] }) @IsString() @Matches(/^(UPI|BANK)$/, { message: 'Choose UPI or Bank account.' }) method: 'UPI' | 'BANK';
+  @ApiPropertyOptional({ example: 'name@okbank' }) @IsOptional() @Transform(trim) @IsString() @MaxLength(80) upiId?: string;
+  @ApiPropertyOptional() @IsOptional() @Transform(trim) @IsString() @MaxLength(100) holderName?: string;
+  @ApiPropertyOptional() @IsOptional() @Transform(trim) @IsString() @MaxLength(24) accountNo?: string;
+  @ApiPropertyOptional({ example: 'SBIN0001234' }) @IsOptional() @Transform(trim) @IsString() @MaxLength(11) ifsc?: string;
+}
+
 // ---------- interest form (numbers that are not delivery partners yet) ----------
 
 export class InterestStatusQueryDto {

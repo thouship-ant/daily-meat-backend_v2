@@ -356,6 +356,8 @@ model Hub {
   deliveryRadiusKm          Float    @default(999) @map("delivery_radius_km")
   /// JSON-encoded string[] (TEXT column in v1)
   deliverablePincodes       String?  @default("[]") @map("deliverable_pincodes")
+  /// pincodes kept in the list but switched off (JSON array); deliverablePincodes holds the ones that are on
+  pausedPincodes            String?  @default("[]") @map("paused_pincodes")
   /// JSON-encoded tier list (TEXT column in v1)
   distanceTiers             String?  @default("[]") @map("distance_tiers")
   minOrderForFreeDelivery   Float    @default(1000) @map("min_order_for_free_delivery")

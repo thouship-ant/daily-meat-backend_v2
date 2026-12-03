@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
-import { HubsService } from '../hubs/hubs.service';
+import { deliversEverywhere, HubsService } from '../hubs/hubs.service';
 import { PushService } from './push.service';
 
 /**
@@ -308,7 +308,7 @@ export class PromoRemindersService implements OnModuleInit, OnModuleDestroy {
 
     // Only customers in a deliverable pincode: at least one saved address in a hub's list. A hub with an empty list
     // delivers everywhere. Customers with no address yet can't be checked, so they stay in (the push asks for one).
-    const deliverable = hubs.some((h) => !h.deliverablePincodes.length)
+    const deliverable = hubs.some(deliversEverywhere)
       ? new Set<string>()
       : new Set(hubs.flatMap((h) => h.deliverablePincodes).map((p) => String(p).trim()));
     const addresses: { userId: string; pincode: string }[] = [];

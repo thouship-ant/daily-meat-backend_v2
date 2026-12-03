@@ -28,8 +28,13 @@ export interface EarlyDiscountTier {
   off: number;
 }
 
-export interface HubView extends Omit<Hub, 'deliverablePincodes' | 'distanceTiers' | 'earlyDiscountTiers'> {
+/** A hub with no pincode listed at all delivers everywhere; one whose pincodes are all switched off delivers nowhere. */
+export const deliversEverywhere = (h: { deliverablePincodes: string[]; pausedPincodes: string[] }): boolean => !h.deliverablePincodes.length && !h.pausedPincodes.length;
+
+export interface HubView extends Omit<Hub, 'deliverablePincodes' | 'pausedPincodes' | 'distanceTiers' | 'earlyDiscountTiers'> {
   deliverablePincodes: string[];
+  /** switched off by the hub: kept in the list, not delivered to */
+  pausedPincodes: string[];
   distanceTiers: DistanceTier[];
   earlyDiscountTiers: EarlyDiscountTier[];
 }
@@ -60,6 +65,7 @@ export class HubsService {
     return {
       ...hub,
       deliverablePincodes: parseJson<string[]>(hub.deliverablePincodes, []).map(String),
+      pausedPincodes: parseJson<string[]>(hub.pausedPincodes, []).map(String),
       distanceTiers: normalizeTiers(parseJson<unknown[]>(hub.distanceTiers, [])),
       earlyDiscountTiers: normalizeEarlyTiers(parseJson<unknown[]>(hub.earlyDiscountTiers, [])),
     };
@@ -118,7 +124,7 @@ export class HubsService {
   async deliverableScope(): Promise<Prisma.UserWhereInput | undefined> {
     const hubs = await this.listActive();
     if (!hubs.length) return { id: { in: [] } };
-    if (hubs.some((h) => !h.deliverablePincodes.length)) return undefined;
+    if (hubs.some(deliversEverywhere)) return undefined;
     const pins = [...new Set(hubs.flatMap((h) => h.deliverablePincodes))];
     return {
       OR: [
@@ -168,7 +174,7 @@ export class HubsService {
       const listed = hubs.find((h) => h.deliverablePincodes.includes(pin));
       if (listed) return listed;
     }
-    return hubs.find((h) => h.deliverablePincodes.length === 0) ?? null;
+    return hubs.find(deliversEverywhere) ?? null;
   }
 
   // ---------- rules ----------
@@ -268,10 +274,11 @@ export class HubsService {
   }
 
   private encode(data: HubWriteInput): Prisma.HubUpdateInput {
-    const { deliverablePincodes, distanceTiers, earlyDiscountTiers, ...rest } = data;
+    const { deliverablePincodes, pausedPincodes, distanceTiers, earlyDiscountTiers, ...rest } = data;
     return {
       ...rest,
       ...(deliverablePincodes ? { deliverablePincodes: JSON.stringify(cleanPincodes(deliverablePincodes)) } : {}),
+      ...(pausedPincodes ? { pausedPincodes: JSON.stringify(cleanPincodes(pausedPincodes)) } : {}),
       ...(distanceTiers ? { distanceTiers: JSON.stringify(distanceTiers) } : {}),
       ...(earlyDiscountTiers ? { earlyDiscountTiers: JSON.stringify(normalizeEarlyTiers(earlyDiscountTiers)) } : {}),
     };
@@ -285,6 +292,7 @@ export interface HubWriteInput {
   longitude?: number;
   deliveryRadiusKm?: number;
   deliverablePincodes?: string[];
+  pausedPincodes?: string[];
   distanceTiers?: DistanceTier[];
   minOrderForFreeDelivery?: number;
   deliveryFeeAmount?: number;

@@ -372,6 +372,7 @@ export class HubDto {
   @ApiPropertyOptional() @IsOptional() @IsLongitude() longitude?: number;
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) deliveryRadiusKm?: number;
   @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) deliverablePincodes?: string[];
+  @ApiPropertyOptional({ type: [String], description: 'Pincodes kept in the list but switched off' }) @IsOptional() @IsArray() @IsString({ each: true }) pausedPincodes?: string[];
   @ApiPropertyOptional({ type: [DistanceTierDto] }) @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => DistanceTierDto) distanceTiers?: DistanceTierDto[];
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) minOrderForFreeDelivery?: number;
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) deliveryFeeAmount?: number;

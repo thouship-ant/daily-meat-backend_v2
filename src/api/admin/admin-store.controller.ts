@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { hubIs } from '../../common/hub-scope';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ApiException } from '../../common/api-error';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
@@ -146,7 +147,7 @@ export class AdminTicketsController {
   async list(@Query() q: TicketsQueryDto) {
     // a hub's tickets: about one of its orders, or from one of its customers
     const customers = await this.hubs.customerScope(q.hubId);
-    const scope = q.hubId == null ? undefined : { OR: [{ hubId: q.hubId }, { order: { hubId: q.hubId } }, { user: customers }] };
+    const scope = q.hubId == null ? undefined : { OR: [{ hubId: hubIs(q.hubId) }, { order: { hubId: hubIs(q.hubId) } }, { user: customers }] };
     const { items, total } = await this.support.adminList({ status: q.status, skip: q.skip, take: q.limit, scope });
     return new Paginated(items, total, q.page, q.limit);
   }
@@ -211,7 +212,7 @@ export class AdminContactController {
   @Get()
   @ApiOperation({ summary: 'Messages sent through the website contact form, newest first' })
   async list(@Query() q: HubFilterDto) {
-    return { messages: await this.prisma.contactMessage.findMany({ where: q.hubId != null ? { hubId: q.hubId } : {}, orderBy: { createdAt: 'desc' } }) };
+    return { messages: await this.prisma.contactMessage.findMany({ where: q.hubId != null ? { hubId: hubIs(q.hubId) } : {}, orderBy: { createdAt: 'desc' } }) };
   }
 
   @Patch(':id/status')

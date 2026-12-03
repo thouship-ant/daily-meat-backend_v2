@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { HubIds, hubIs } from '../../common/hub-scope';
 import { ConfigService } from '@nestjs/config';
 import { ScheduledNotification } from '@prisma/client';
 import { ApiException } from '../../common/api-error';
@@ -118,7 +119,7 @@ export class MarketingService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async audienceTokens(target: string = 'ALL', inactiveDays?: number, hubId?: number | null, deliverableOnly = false) {
+  async audienceTokens(target: string = 'ALL', inactiveDays?: number, hubId?: HubIds | null, deliverableOnly = false) {
     const scope = await this.hubs.customerScope(hubId);
     const area = deliverableOnly ? await this.hubs.deliverableScope() : undefined;
     const cutoff = new Date(Date.now() - (Number(inactiveDays) || 14) * 86_400_000);
@@ -223,8 +224,8 @@ export class MarketingService implements OnModuleInit, OnModuleDestroy {
     return out;
   }
 
-  async listPlans(hubId?: number) {
-    const plans = await this.prisma.scheduledNotification.findMany({ where: hubId != null ? { hubId } : {}, orderBy: [{ startDate: 'desc' }, { id: 'asc' }] });
+  async listPlans(hubId?: HubIds) {
+    const plans = await this.prisma.scheduledNotification.findMany({ where: hubId != null ? { OR: [{ hubId: hubIs(hubId) }, { hubId: null }] } : {}, orderBy: [{ startDate: 'desc' }, { id: 'asc' }] });
     return plans.map((p) => this.present(p));
   }
 

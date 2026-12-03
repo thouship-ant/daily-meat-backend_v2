@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { HubIds } from '../../common/hub-scope';
 import { Hub, Prisma } from '@prisma/client';
 import { ApiException } from '../../common/api-error';
 import { toMoney } from '../../common/utils/money';
@@ -90,8 +91,15 @@ export class HubsService {
    * (and takes them away from the hub it moved from) with nothing to copy.
    * undefined when no hub is asked for (= all hubs). A hub with no pincodes has no customers.
    */
-  async customerScope(hubId?: number | null): Promise<Prisma.UserWhereInput | undefined> {
-    if (hubId == null) return undefined;
+  async customerScope(scope?: HubIds | null): Promise<Prisma.UserWhereInput | undefined> {
+    if (scope == null) return undefined;
+    // several hubs (an Admin's "All hubs"): the customers of any of them
+    if (Array.isArray(scope)) {
+      const each = await Promise.all(scope.map((h) => this.customerScope(h)));
+      if (each.some((x) => x === undefined)) return undefined;
+      return { OR: each as Prisma.UserWhereInput[] };
+    }
+    const hubId = scope;
     const hub = await this.getById(hubId);
     const pins = hub.deliverablePincodes;
     if (!pins.length) return { id: { in: [] } };

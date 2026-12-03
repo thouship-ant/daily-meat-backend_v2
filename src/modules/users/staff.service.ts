@@ -27,6 +27,20 @@ export class StaffService {
     return null;
   }
 
+  /** every hub an account works for: the main hub first, then the other hubs an Admin manages */
+  private hubIdsOf(u: { hubId: number | null; adminHubIds?: number[] }): number[] {
+    return [...new Set([...(u.hubId != null ? [u.hubId] : []), ...(u.adminHubIds ?? [])])];
+  }
+
+  /** The hubs asked for, checked to exist; the first is the main one */
+  private async checkHubs(ids: number[]): Promise<number[]> {
+    const unique = [...new Set(ids)];
+    if (!unique.length) return [];
+    const found = await this.prisma.hub.findMany({ where: { id: { in: unique } }, select: { id: true } });
+    if (found.length !== unique.length) throw ApiException.notFound('Hub');
+    return unique;
+  }
+
   async list(role: StaffRole, opts: { skip: number; take: number; search?: string }) {
     const where: Prisma.UserWhereInput = {
       OR: [{ role: role as Role }, { additionalRoles: { has: role as Role } }],
@@ -47,7 +61,7 @@ export class StaffService {
       this.prisma.user.findMany({ where, orderBy: { createdAt: 'desc' }, skip: opts.skip, take: opts.take }),
       this.prisma.user.count({ where }),
     ]);
-    return { items: items.map((u) => ({ ...toUserView(u), hubId: u.hubId })), total };
+    return { items: items.map((u) => ({ ...toUserView(u), hubId: u.hubId, hubIds: this.hubIdsOf(u) })), total };
   }
 
   /** A number that is new gets an account; one that exists gets the extra roles. Returns the account. */
@@ -62,10 +76,11 @@ export class StaffService {
     return active.length === 1 ? active[0].id : null;
   }
 
-  async addNumber(dto: { phone: string; name?: string; roles: StaffRole[]; hubId?: number }): Promise<{ user: UserView; created: boolean }> {
+  async addNumber(dto: { phone: string; name?: string; roles: StaffRole[]; hubId?: number; hubIds?: number[] }): Promise<{ user: UserView; created: boolean }> {
     const roles = ROLE_PRIORITY.filter((r) => dto.roles.includes(r));
     if (!roles.length) throw ApiException.badRequest('VALIDATION_FAILED', 'Choose at least one role.');
-    const hubId = roles.includes('ADMIN') || roles.includes('DRIVER') ? await this.hubFor(dto.hubId) : null;
+    const adminHubs = roles.includes('ADMIN') && dto.hubIds?.length ? await this.checkHubs(dto.hubIds) : [];
+    const hubId = adminHubs.length ? adminHubs[0] : roles.includes('ADMIN') || roles.includes('DRIVER') ? await this.hubFor(dto.hubId) : null;
 
     const existing = await this.prisma.user.findUnique({ where: { phone: dto.phone } });
     if (existing) {
@@ -75,6 +90,7 @@ export class StaffService {
       const additional = [...have].filter((r) => r !== existing.role);
       const data: Prisma.UserUpdateInput = { additionalRoles: additional, isActive: true };
       if (hubId != null && existing.hubId == null) data.hub = { connect: { id: hubId } };
+      if (adminHubs.length) { data.adminHubIds = adminHubs; data.hub = { connect: { id: adminHubs[0] } }; }
       if (dto.name && !existing.name) data.name = dto.name;
       // a number that becomes Admin / Driver gets that role's starting password if it has none yet
       if (!existing.password) {
@@ -95,6 +111,7 @@ export class StaffService {
       role: primary,
       additionalRoles: roles.slice(1) as Role[],
       ...(hubId != null ? { hub: { connect: { id: hubId } } } : {}),
+      ...(adminHubs.length ? { adminHubIds: adminHubs } : {}),
       password: pw ? await bcrypt.hash(pw, 10) : null,
       isProfileCompleted: primary !== 'CUSTOMER' ? true : false,
     });
@@ -103,7 +120,7 @@ export class StaffService {
   }
 
   /** Change a name and / or the mobile number. The person has to sign in again with the new number. */
-  async updateProfile(id: string, dto: { name?: string; phone?: string; additionalRoles?: StaffRole[]; hubId?: number | null }, actorId?: string): Promise<UserView> {
+  async updateProfile(id: string, dto: { name?: string; phone?: string; additionalRoles?: StaffRole[]; hubId?: number | null; hubIds?: number[] }, actorId?: string): Promise<UserView> {
     const user = await this.users.getById(id);
     // A super admin's name / number are not editable here; their extra roles are (see below)
     if (user.role === 'SUPERADMIN' && (dto.name !== undefined || dto.phone !== undefined)) {
@@ -117,6 +134,13 @@ export class StaffService {
       }
       const hubId = dto.hubId === null ? null : await this.hubFor(dto.hubId);
       data.hub = hubId === null ? { disconnect: true } : { connect: { id: hubId } };
+    }
+    if (dto.hubIds !== undefined) {
+      // the hubs an Admin manages; [] = every hub. The first one is the main hub.
+      if (user.role !== 'ADMIN') throw ApiException.badRequest('VALIDATION_FAILED', 'Hubs are set on Admin accounts.');
+      const ids = await this.checkHubs(dto.hubIds);
+      data.adminHubIds = ids;
+      data.hub = ids.length ? { connect: { id: ids[0] } } : { disconnect: true };
     }
     if (dto.additionalRoles) {
       // only accounts that are Admin / Super Admin can be given other roles to sign in as
@@ -143,7 +167,7 @@ export class StaffService {
       Object.assign(data, this.endSessions());
     }
     const saved = await this.users.update(id, data);
-    return { ...toUserView(saved), hubId: saved.hubId } as UserView;
+    return { ...toUserView(saved), hubId: saved.hubId, hubIds: this.hubIdsOf(saved) } as unknown as UserView;
   }
 
   /** Sets the account's starting password (Admin: DAS@3781, Driver: Dvr@7939) and ends its sessions. */

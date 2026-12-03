@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { HubIds, hubIs } from '../../common/hub-scope';
 import { ConfigService } from '@nestjs/config';
 import { DriverOnboardingStatus, DriverProfile, Prisma } from '@prisma/client';
 import { ApiException, ErrorCode } from '../../common/api-error';
@@ -337,10 +338,10 @@ export class DriverOnboardingService {
 
   // ---------- admin ----------
 
-  async adminList(opts: { status?: DriverOnboardingStatus; hubId?: number | null; skip: number; take: number }) {
+  async adminList(opts: { status?: DriverOnboardingStatus; hubId?: HubIds | null; skip: number; take: number }) {
     const where: Prisma.DriverProfileWhereInput = {
       ...(opts.status ? { status: opts.status } : { status: { not: 'DRAFT' as const } }),
-      ...(opts.hubId != null ? { hubId: opts.hubId } : {}),
+      ...(opts.hubId != null ? { hubId: hubIs(opts.hubId) } : {}),
     };
     const [rows, total] = await this.prisma.$transaction([
       this.prisma.driverProfile.findMany({
@@ -356,8 +357,8 @@ export class DriverOnboardingService {
   }
 
   /** Submitted applications no admin has opened yet */
-  unreviewedCount(hubId?: number | null) {
-    return this.prisma.driverProfile.count({ where: { status: 'PENDING_APPROVAL', adminSeenAt: null, ...(hubId != null ? { hubId } : {}) } });
+  unreviewedCount(hubId?: HubIds | null) {
+    return this.prisma.driverProfile.count({ where: { status: 'PENDING_APPROVAL', adminSeenAt: null, ...(hubId != null ? { hubId: hubIs(hubId) } : {}) } });
   }
 
   /** An admin opened the application: it is no longer unread (first opening wins) */

@@ -48,7 +48,9 @@ export class AdminAuthController {
   @Auth('ADMIN')
   @Get('me')
   async me(@CurrentUser('id') id: string, @CurrentUser('role') role: Role) {
-    return toUserView(await this.users.getById(id), role);
+    const u = await this.users.getById(id);
+    // hubIds: every hub this admin manages (the app shows one tab per hub when there are several)
+    return { ...toUserView(u, role), hubIds: [...new Set([...(u.hubId != null ? [u.hubId] : []), ...((u as any).adminHubIds ?? [])])] };
   }
 
   @Auth('ADMIN')

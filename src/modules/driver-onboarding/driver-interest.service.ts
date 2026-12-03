@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { HubIds, hubIs } from '../../common/hub-scope';
 import { Prisma } from '@prisma/client';
 import { ApiException, ErrorCode } from '../../common/api-error';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
@@ -75,8 +76,8 @@ export class DriverInterestService {
 
   // ---------- admin ----------
 
-  async adminList(q: { hubId?: number; skip: number; take: number }) {
-    const where: Prisma.DriverInterestWhereInput = q.hubId ? { hubId: q.hubId } : {};
+  async adminList(q: { hubId?: HubIds; skip: number; take: number }) {
+    const where: Prisma.DriverInterestWhereInput = q.hubId ? { hubId: hubIs(q.hubId) } : {};
     const [items, total] = await Promise.all([
       this.prisma.driverInterest.findMany({ where, orderBy: { createdAt: 'desc' }, skip: q.skip, take: q.take, include: { hub: { select: { id: true, name: true } } } }),
       this.prisma.driverInterest.count({ where }),
@@ -85,8 +86,8 @@ export class DriverInterestService {
   }
 
   /** Requests no admin has opened yet */
-  unreadCount(hubId?: number | null) {
-    return this.prisma.driverInterest.count({ where: { seenAt: null, ...(hubId != null ? { hubId } : {}) } });
+  unreadCount(hubId?: HubIds | null) {
+    return this.prisma.driverInterest.count({ where: { seenAt: null, ...(hubId != null ? { hubId: hubIs(hubId) } : {}) } });
   }
 
   /** An admin opened the request: it is no longer unread (first opening wins) */

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { HubIds, hubIs } from '../../common/hub-scope';
 import { Prisma } from '@prisma/client';
 import { ApiException } from '../../common/api-error';
 import { istRange, startOfIstDay } from '../../common/utils/time';
@@ -33,7 +34,7 @@ export class ReportsService {
     private readonly hubs: HubsService,
   ) {}
 
-  async report(filter: string | undefined, startDate?: string, endDate?: string, hubId?: number) {
+  async report(filter: string | undefined, startDate?: string, endDate?: string, hubId?: HubIds) {
     const range = istRange(filter ?? 'week', startDate, endDate);
     if (!range) throw ApiException.badRequest('INVALID_DATE_RANGE', 'Pick a period (today, week, month) or both dates.');
     const end = range.end ?? new Date(startOfIstDay().getTime() + DAY_MS); // open ended = up to the end of today
@@ -42,7 +43,7 @@ export class ReportsService {
     if (days > MAX_DAYS) throw ApiException.badRequest('INVALID_DATE_RANGE', `Pick at most ${MAX_DAYS} days at a time.`);
 
     const instant: Prisma.DateTimeFilter = { gte: range.start, lt: end };
-    const orderBase: Prisma.OrderWhereInput = { AND: [ADMIN_VISIBLE, ...(hubId != null ? [{ hubId }] : [])] };
+    const orderBase: Prisma.OrderWhereInput = { AND: [ADMIN_VISIBLE, ...(hubId != null ? [{ hubId: hubIs(hubId) }] : [])] };
     const scope = await this.hubs.customerScope(hubId);
     const customers: Prisma.UserWhereInput = { AND: [{ role: 'CUSTOMER' }, NOT_DELETED_ACCOUNT, ...(scope ? [scope] : [])] };
     const noOrderInPeriod: Prisma.UserWhereInput = { orders: { none: { AND: [orderBase, { createdAt: instant }] } } };

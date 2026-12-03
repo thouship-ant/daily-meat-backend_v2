@@ -14,6 +14,7 @@ const authKey = (id: string) => `auth:user:${id}`;
 
 export interface CachedAuthUser extends AuthUser {
   additionalRoles: Role[];
+  adminHubIds: number[];
   isActive: boolean;
   /** epoch ms; access tokens issued before this are rejected (forced logout) */
   tokensValidAfter: number | null;
@@ -63,6 +64,7 @@ export class UsersService {
           phone: true,
           email: true,
           hubId: true,
+          adminHubIds: true,
           isActive: true,
           tokensValidAfter: true,
         },
@@ -283,7 +285,7 @@ export class UsersService {
         pushToken: { not: null },
         OR: [
           ...(opts.superAdmins === false ? [] : [{ role: 'SUPERADMIN' as Role }]),
-          { role: 'ADMIN' as Role, ...(hubId == null ? {} : { OR: [{ hubId }, { hubId: null }] }) },
+          { role: 'ADMIN' as Role, ...(hubId == null ? {} : { OR: [{ hubId }, { hubId: null }, { adminHubIds: { has: hubId } }] }) },
         ],
       },
       select: { pushToken: true },
@@ -311,7 +313,7 @@ export class UsersService {
         isActive: true,
         OR: [
           ...(opts.superAdmins === false ? [] : [{ role: 'SUPERADMIN' as Role }]),
-          { role: 'ADMIN' as Role, ...(hubId == null ? {} : { OR: [{ hubId }, { hubId: null }] }) },
+          { role: 'ADMIN' as Role, ...(hubId == null ? {} : { OR: [{ hubId }, { hubId: null }, { adminHubIds: { has: hubId } }] }) },
         ],
       },
       select: { id: true },

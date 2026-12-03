@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { HubIds, hubIs } from '../../common/hub-scope';
 import { Prisma } from '@prisma/client';
 import { ApiException } from '../../common/api-error';
 import { istToday, toDateOnly } from '../../common/utils/time';
@@ -36,9 +37,10 @@ export class DriverHubsService {
   }
 
   /** Prisma filter: drivers working for `hubId` on `on` (default today). */
-  whereWorkingFor(hubId: number, on = istToday()): Prisma.UserWhereInput {
+  whereWorkingFor(hub: HubIds, on = istToday()): Prisma.UserWhereInput {
     const day = asDate(on);
     const covers = { startDate: { lte: day }, endDate: { gte: day } };
+    const hubId = hubIs(hub);
     return {
       OR: [
         { hubAssignments: { some: { hubId, ...covers } } },

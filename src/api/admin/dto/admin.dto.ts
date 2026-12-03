@@ -1,3 +1,4 @@
+import { HubIds, HubScopeParam } from '../../../common/hub-scope';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { OrderStatus, TicketStatus } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
@@ -42,7 +43,7 @@ export class AdminOrdersQueryDto extends PaginationDto {
   @ArrayMaxSize(10)
   @IsEnum(OrderStatus, { each: true })
   statuses?: OrderStatus[];
-  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() hubId?: number;
+  @HubScopeParam() hubId?: HubIds;
   @ApiPropertyOptional() @IsOptional() @IsUUID() driverId?: string;
   @ApiPropertyOptional({ enum: ['today', 'week', 'month', 'custom'] }) @IsOptional() @IsIn(['today', 'week', 'month', 'custom']) period?: string;
   @ApiPropertyOptional({ example: '2026-11-01' }) @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) startDate?: string;
@@ -99,19 +100,19 @@ export class DashboardQueryDto {
   @ApiPropertyOptional({ enum: ['today', 'week', 'month', 'custom', 'all'], default: 'all' }) @IsOptional() @IsIn(['today', 'week', 'month', 'custom', 'all']) filter?: string;
   @ApiPropertyOptional() @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) startDate?: string;
   @ApiPropertyOptional() @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) endDate?: string;
-  @ApiPropertyOptional({ description: 'Only this hub (omit for all hubs)' }) @IsOptional() @Type(() => Number) @IsInt() hubId?: number;
+  @HubScopeParam('Only this hub (omit for all hubs)') hubId?: HubIds;
 }
 
 export class ReportQueryDto {
   @ApiPropertyOptional({ enum: ['today', 'week', 'month', 'custom'], default: 'week' }) @IsOptional() @IsIn(['today', 'week', 'month', 'custom']) filter?: string;
   @ApiPropertyOptional({ example: '2026-11-01' }) @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) startDate?: string;
   @ApiPropertyOptional({ example: '2026-11-12', description: 'At most 92 days from startDate' }) @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) endDate?: string;
-  @ApiPropertyOptional({ description: 'Only this hub (omit for all hubs)' }) @IsOptional() @Type(() => Number) @IsInt() hubId?: number;
+  @HubScopeParam('Only this hub (omit for all hubs)') hubId?: HubIds;
 }
 
 /** Just the hub filter (super admin lists: contact messages, supplier bills, marketing plans ...) */
 export class HubFilterDto {
-  @ApiPropertyOptional({ description: 'Only this hub (omit for all hubs)' }) @IsOptional() @Type(() => Number) @IsInt() hubId?: number;
+  @HubScopeParam('Only this hub (omit for all hubs)') hubId?: HubIds;
 }
 
 export class ContactStatusDto {
@@ -136,7 +137,7 @@ export class CreateSellerBillDto {
 
 export class RequiredItemsQueryDto {
   @ApiPropertyOptional({ example: '2026-11-11' }) @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) date?: string;
-  @ApiPropertyOptional({ description: 'Only the orders of this hub' }) @IsOptional() @Type(() => Number) @IsInt() hubId?: number;
+  @HubScopeParam('Only the orders of this hub') hubId?: HubIds;
 }
 
 // ---------- marketing ----------
@@ -147,7 +148,7 @@ export class BroadcastDto {
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) inactiveDays?: number;
   @ApiProperty() @Transform(trim) @IsString() @Length(1, 100) title: string;
   @ApiProperty() @Transform(trim) @IsString() @Length(1, 500) body: string;
-  @ApiPropertyOptional({ description: 'Only the customers of this hub (omit for all hubs)' }) @IsOptional() @Type(() => Number) @IsInt() hubId?: number;
+  @ApiPropertyOptional({ description: 'The hub this goes to (the server sets it for an Admin)' }) @IsOptional() @Type(() => Number) @IsInt() hubId?: number;
 }
 
 export class ScheduledPlanDto {
@@ -181,11 +182,11 @@ export class CreateDriverDto {
 export class DriverApplicationsQueryDto extends PaginationDto {
   @ApiPropertyOptional({ enum: ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED'], description: 'Default: everything that was submitted' })
   @IsOptional() @IsIn(['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED']) status?: 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
-  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() hubId?: number;
+  @HubScopeParam() hubId?: HubIds;
 }
 
 export class DriverInterestsQueryDto extends PaginationDto {
-  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() hubId?: number;
+  @HubScopeParam() hubId?: HubIds;
 }
 
 export class InboxQueryDto extends PaginationDto {
@@ -207,10 +208,12 @@ export class AddNumberDto {
   @ApiProperty({ example: '+919876543210' }) @Transform(trim) @Matches(MOBILE, { message: 'Enter a valid Indian mobile number (+91 followed by 10 digits).' }) phone: string;
   @ApiPropertyOptional() @IsOptional() @Transform(trim) @IsString() @Length(1, 100) name?: string;
   @ApiProperty({ enum: ['ADMIN', 'DRIVER', 'CUSTOMER'], isArray: true }) @IsArray() @ArrayMinSize(1) @IsIn(['ADMIN', 'DRIVER', 'CUSTOMER'], { each: true }) roles: ('ADMIN' | 'DRIVER' | 'CUSTOMER')[];
+  @ApiPropertyOptional({ description: 'Every hub a new Admin manages' }) @IsOptional() @IsArray() @Type(() => Number) @IsInt({ each: true }) hubIds?: number[];
   @ApiPropertyOptional({ description: 'Hub for a new Admin / Driver (defaults to the only hub when there is just one)' }) @IsOptional() @Type(() => Number) @IsInt() hubId?: number;
 }
 
 export class UpdateStaffDto {
+  @ApiPropertyOptional({ description: 'Every hub an Admin manages (the first is the main one); [] = all hubs' }) @IsOptional() @IsArray() @Type(() => Number) @IsInt({ each: true }) hubIds?: number[];
   @ApiPropertyOptional({ description: 'The hub this admin / driver works for; null = none' }) @IsOptional() @Type(() => Number) @IsInt() hubId?: number | null;
   @ApiPropertyOptional({ enum: ['ADMIN', 'DRIVER', 'CUSTOMER'], isArray: true, description: 'The roles this account may also sign in as (besides its main role)' })
   @IsOptional() @IsArray() @IsIn(['ADMIN', 'DRIVER', 'CUSTOMER'], { each: true }) additionalRoles?: ('ADMIN' | 'DRIVER' | 'CUSTOMER')[];
@@ -254,7 +257,7 @@ export class CustomersQueryDto extends PaginationDto {
   @ApiPropertyOptional({ description: 'Name, phone or email contains' }) @IsOptional() @Transform(trim) @IsString() @MaxLength(60) search?: string;
   @ApiPropertyOptional() @IsOptional() @Transform(toBool) @IsBoolean() isActive?: boolean;
   @ApiPropertyOptional({ description: 'Super admin only: show only the customers who deleted their account (they are left out of every other list)' }) @IsOptional() @Transform(toBool) @IsBoolean() deleted?: boolean;
-  @ApiPropertyOptional({ description: 'Only the customers of this hub (omit for all hubs)' }) @IsOptional() @Type(() => Number) @IsInt() hubId?: number;
+  @HubScopeParam('Only the customers of this hub (omit for all hubs)') hubId?: HubIds;
   @ApiPropertyOptional({ example: '2026-11-01', description: 'Registered on or after (India time)' }) @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) createdFrom?: string;
   @ApiPropertyOptional({ example: '2026-11-30', description: 'Registered on or before (India time)' }) @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) createdTo?: string;
   @ApiPropertyOptional({ description: 'Street / city text of the delivery address (first-login location when there is no address)' }) @IsOptional() @Transform(trim) @IsString() @MaxLength(60) location?: string;
@@ -267,7 +270,7 @@ export class CustomersQueryDto extends PaginationDto {
 export class UsersQueryDto extends PaginationDto {
   @ApiPropertyOptional({ description: 'Name, phone or email contains' }) @IsOptional() @Transform(trim) @IsString() @MaxLength(60) search?: string;
   @ApiPropertyOptional() @IsOptional() @Transform(toBool) @IsBoolean() isActive?: boolean;
-  @ApiPropertyOptional({ description: 'Only the customers of this hub (omit for all hubs)' }) @IsOptional() @Type(() => Number) @IsInt() hubId?: number;
+  @HubScopeParam('Only the customers of this hub (omit for all hubs)') hubId?: HubIds;
 }
 
 // ---------- catalog ----------
@@ -453,7 +456,7 @@ export class CouponsQueryDto extends PaginationDto {
 
 export class TicketsQueryDto extends PaginationDto {
   @ApiPropertyOptional({ enum: TicketStatus }) @IsOptional() @IsEnum(TicketStatus) status?: TicketStatus;
-  @ApiPropertyOptional({ description: 'Only tickets of this hub (omit for all hubs)' }) @IsOptional() @Type(() => Number) @IsInt() hubId?: number;
+  @HubScopeParam('Only tickets of this hub (omit for all hubs)') hubId?: HubIds;
 }
 
 export class UpdateTicketDto {

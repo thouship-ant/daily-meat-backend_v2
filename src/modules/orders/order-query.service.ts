@@ -1,4 +1,5 @@
 import { DriverHubsService } from '../users/driver-hubs.service';
+import { HubIds, hubIs } from '../../common/hub-scope';
 import { Injectable } from '@nestjs/common';
 import { OrderStatus, Prisma } from '@prisma/client';
 import { ApiException } from '../../common/api-error';
@@ -13,7 +14,7 @@ export interface AdminOrderFilter {
   status?: OrderStatus;
   /** any of these statuses (wins over `status`) */
   statuses?: OrderStatus[];
-  hubId?: number;
+  hubId?: HubIds;
   driverId?: string;
   period?: string; // today | week | month | custom
   startDate?: string;
@@ -107,7 +108,7 @@ export class OrderQueryService {
     return {
       AND: and,
       ...(withStatus ? (f.statuses?.length ? { status: { in: f.statuses } } : f.status ? { status: f.status } : {}) : {}),
-      ...(f.hubId ? { hubId: f.hubId } : {}),
+      ...(f.hubId ? { hubId: hubIs(f.hubId) } : {}),
       ...(f.driverId ? { driverId: f.driverId } : {}),
     };
   }
@@ -186,10 +187,10 @@ export class OrderQueryService {
     };
   }
 
-  async dashboard(period: string | undefined, startDate?: string, endDate?: string, hubId?: number) {
+  async dashboard(period: string | undefined, startDate?: string, endDate?: string, hubId?: HubIds) {
     const range = istRange(period, startDate, endDate);
     // one hub only (super admin), or all of them
-    const visible: Prisma.OrderWhereInput = hubId != null ? { AND: [ADMIN_VISIBLE, { hubId }] } : ADMIN_VISIBLE;
+    const visible: Prisma.OrderWhereInput = hubId != null ? { AND: [ADMIN_VISIBLE, { hubId: hubIs(hubId) }] } : ADMIN_VISIBLE;
     const instant = (r: DateRange): Prisma.DateTimeFilter => (r.end ? { gte: r.start, lt: r.end } : { gte: r.start });
 
     const deliveredWhere: Prisma.OrderWhereInput = {
@@ -310,7 +311,7 @@ export class OrderQueryService {
    * cancelled ones in the period they were cancelled. An order with items in several categories counts once in each
    * category, so the overall distinct counts are returned too (the grand total must not add the categories up).
    */
-  async categoryAnalytics(period: string | undefined, startDate?: string, endDate?: string, hubId?: number) {
+  async categoryAnalytics(period: string | undefined, startDate?: string, endDate?: string, hubId?: HubIds) {
     const range = istRange(period, startDate, endDate);
     const inst = (r: DateRange): Prisma.DateTimeFilter => (r.end ? { gte: r.start, lt: r.end } : { gte: r.start });
     const orderWhere: Prisma.OrderWhereInput = range
@@ -327,7 +328,7 @@ export class OrderQueryService {
       this.prisma.category.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } }),
       this.prisma.product.findMany({ select: { categoryId: true, variants: { select: { inStock: true } } } }),
       this.prisma.orderItem.findMany({
-        where: { order: hubId != null ? { AND: [orderWhere, { hubId }] } : orderWhere },
+        where: { order: hubId != null ? { AND: [orderWhere, { hubId: hubIs(hubId) }] } : orderWhere },
         select: {
           orderId: true, quantity: true, price: true, costPriceSnapshot: true,
           order: { select: { status: true } },

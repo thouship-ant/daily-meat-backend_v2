@@ -145,6 +145,8 @@ model User {
 
   /// Drivers only: the hub the driver normally works for (null = not assigned to a hub)
   hubId          Int?                  @map("hub_id")
+  /// every hub an Admin manages (hubId is the main one); empty for everyone else
+  adminHubIds    Int[]                 @default([]) @map("admin_hub_ids")
   hub            Hub?                  @relation("DriverHomeHub", fields: [hubId], references: [id], onDelete: SetNull)
   hubAssignments DriverHubAssignment[]
   driverProfile  DriverProfile?

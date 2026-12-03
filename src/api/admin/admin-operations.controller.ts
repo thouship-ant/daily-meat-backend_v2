@@ -217,7 +217,7 @@ export class AdminDriverApplicationsController {
 }
 
 @ApiTags('Admin · Staff accounts')
-@Auth('SUPERADMIN')
+@Auth('SUPERADMIN') // the super admin adds / removes admins and gives them their hubs
 @Controller('staff')
 export class AdminStaffController {
   constructor(private readonly staff: StaffService) {}
@@ -307,10 +307,10 @@ export class AdminOrdersController {
   }
 
   @Get(':id')
-  async get(@Param('id') id: string, @CurrentUser('role') role: string, @CurrentUser('hubId') myHub: number | null) {
+  async get(@Param('id') id: string, @CurrentUser('role') role: string, @CurrentUser('hubIds') myHubs: number[]) {
     const order = await this.queries.getForAdmin(id);
     // an Admin who works for a hub opens that hub's orders only
-    if (role === 'ADMIN' && myHub != null && order.hubId != null && order.hubId !== myHub) throw ApiException.notFound('Order');
+    if (role === 'ADMIN' && myHubs?.length && order.hubId != null && !myHubs.includes(order.hubId)) throw ApiException.notFound('Order');
     return { ...presentOrder(order, ADMIN_VIEW), allowedNextStatuses: allowedNext(order.status, 'ADMIN') };
   }
 
@@ -562,15 +562,16 @@ export class AdminCustomersController {
     @Param('id', ParseUUIDPipe) id: string,
     @Query() q: CustomerDetailQueryDto,
     @CurrentUser('role') role: string,
-    @CurrentUser('hubId') myHub: number | null,
+    @CurrentUser('hubIds') myHubs: number[],
   ) {
-    if (role === 'ADMIN' && myHub != null) {
+    if (role === 'ADMIN' && myHubs?.length) {
       // an Admin who works for a hub opens that hub's customers only: inside its pincodes, or with an order in the hub
-      const inHub = await this.hubs.customerScope(myHub);
+      const scopes = await Promise.all(myHubs.map((h) => this.hubs.customerScope(h)));
+      const inHub = scopes.some((x) => x === undefined) ? {} : { OR: scopes as any[] };
       const { total } = await this.users.listByRole('CUSTOMER', {
         skip: 0,
         take: 1,
-        extraWhere: { AND: [{ id }, { OR: [inHub ?? {}, { orders: { some: { hubId: myHub } } }] }] },
+        extraWhere: { AND: [{ id }, { OR: [inHub ?? {}, { orders: { some: { hubId: { in: myHubs } } } }] }] },
       });
       if (!total) throw ApiException.notFound('Customer');
     }

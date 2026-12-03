@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { HubIds, hubIs } from '../../common/hub-scope';
 import { Prisma } from '@prisma/client';
 import { ApiException } from '../../common/api-error';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
@@ -48,8 +49,8 @@ export class SellerBillsService {
     throw ApiException.badRequest('BILL_ID_TAKEN', 'Could not generate a bill number, please try again.');
   }
 
-  list(hubId?: number) {
-    return this.prisma.sellerBill.findMany({ where: hubId != null ? { hubId } : {}, orderBy: { createdAt: 'desc' } });
+  list(hubId?: HubIds) {
+    return this.prisma.sellerBill.findMany({ where: hubId != null ? { hubId: hubIs(hubId) } : {}, orderBy: { createdAt: 'desc' } });
   }
 
   async get(id: string) {
@@ -59,12 +60,12 @@ export class SellerBillsService {
   }
 
   /** Every active product / variant with the quantity the open orders (optionally of one delivery date) still need. */
-  async requiredItems(date?: string, hubId?: number) {
+  async requiredItems(date?: string, hubId?: HubIds) {
     const items = await this.prisma.orderItem.findMany({
       where: {
         order: {
           status: { notIn: ['DELIVERED', 'CANCELLED', 'FAILED'] },
-          ...(hubId != null ? { hubId } : {}),
+          ...(hubId != null ? { hubId: hubIs(hubId) } : {}),
           ...(date ? { deliveryDate: new Date(`${date}T00:00:00.000Z`) } : {}),
         },
       },

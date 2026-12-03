@@ -1,4 +1,5 @@
 import { Module, ValidationError, ValidationPipe } from '@nestjs/common';
+import { HubsModule } from './modules/hubs/hubs.module';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE, RouterModule } from '@nestjs/core';
 import { EventEmitterModule } from '@nestjs/event-emitter';
@@ -41,6 +42,7 @@ function flatten(errors: ValidationError[], parent = ''): Array<{ field: string;
 
     // infrastructure (global)
     PrismaModule,
+    HubsModule, // the admin hub scope (a global interceptor) needs the hubs
     CacheModule,
     MessagingModule,
     StorageModule,

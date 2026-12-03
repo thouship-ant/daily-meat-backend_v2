@@ -1,6 +1,7 @@
 import { CallHandler, ExecutionContext, Injectable, NestInterceptor } from '@nestjs/common';
-import { Observable } from 'rxjs';
+import { from, Observable, switchMap } from 'rxjs';
 import { AuthUser } from '../decorators';
+import { HubsService } from '../../modules/hubs/hubs.service';
 
 /** Requests where `hubId` means something else (the hub a staff member works for): never rewritten */
 const NOT_A_SCOPE = /\/(staff|users|drivers|hubs|settings)(\/|$|\?)/i;
@@ -14,12 +15,21 @@ const NOT_A_SCOPE = /\/(staff|users|drivers|hubs|settings)(\/|$|\?)/i;
  */
 @Injectable()
 export class AdminHubScopeInterceptor implements NestInterceptor {
+  constructor(private readonly hubs: HubsService) {}
+
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     if (context.getType() !== 'http') return next.handle();
     const req = context.switchToHttp().getRequest();
     const user = req.user as AuthUser | undefined;
-    const mine = user?.hubIds?.length ? user.hubIds : user?.hubId != null ? [user.hubId] : [];
-    if (!user || user.role !== 'ADMIN' || !mine.length) return next.handle();
+    if (!user || user.role !== 'ADMIN') return next.handle();
+    const own = user.hubIds?.length ? user.hubIds : user.hubId != null ? [user.hubId] : [];
+    if (own.length) return this.scope(req, own, next);
+    // An Admin with no hub set: when the company has exactly one hub, that is their hub (they must never see "everything" by accident)
+    return from(this.hubs.listActive().catch(() => [])).pipe(switchMap((active) => this.scope(req, active.length === 1 ? [active[0].id] : [], next)));
+  }
+
+  private scope(req: any, mine: number[], next: CallHandler): Observable<unknown> {
+    if (!mine.length) return next.handle();
     const url = String(req.originalUrl ?? req.url ?? '');
     if (!/\/admin\//i.test(url) || NOT_A_SCOPE.test(url.split('?')[0])) return next.handle();
 

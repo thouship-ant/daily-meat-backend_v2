@@ -18,7 +18,12 @@ export class RolesGuard implements CanActivate {
 
     const user = context.switchToHttp().getRequest().user;
     // A super admin may use everything an admin may (the reverse is not true)
-    const allowed = !!user && (roles.includes(user.role) || (user.role === 'SUPERADMIN' && roles.includes('ADMIN')));
+    // Admins and super admins may also shop like a customer (place orders, manage their own addresses/profile)
+    const allowed =
+      !!user &&
+      (roles.includes(user.role) ||
+        (user.role === 'SUPERADMIN' && roles.includes('ADMIN')) ||
+        ((user.role === 'ADMIN' || user.role === 'SUPERADMIN') && roles.includes('CUSTOMER')));
     if (!allowed) throw ApiException.forbidden();
     return true;
   }

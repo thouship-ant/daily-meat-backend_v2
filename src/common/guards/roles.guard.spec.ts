@@ -31,10 +31,15 @@ describe('RolesGuard (SUPERADMIN)', () => {
     expect(run(['ADMIN'], 'ADMIN')()).toBe(true);
   });
 
-  it('keeps a customer and a driver out of admin routes, and a super admin out of customer-only routes', () => {
+  it('keeps a customer and a driver out of admin routes', () => {
     expect(run(['ADMIN'], 'CUSTOMER')).toThrow();
     expect(run(['ADMIN'], 'DRIVER')).toThrow();
-    expect(run(['CUSTOMER'], 'SUPERADMIN')).toThrow();
+  });
+
+  it('lets an admin and a super admin use customer routes (place orders), but not a driver', () => {
+    expect(run(['CUSTOMER'], 'ADMIN')()).toBe(true);
+    expect(run(['CUSTOMER'], 'SUPERADMIN')()).toBe(true);
+    expect(run(['CUSTOMER'], 'DRIVER')).toThrow();
   });
 
   it('an unauthenticated caller is refused', () => {

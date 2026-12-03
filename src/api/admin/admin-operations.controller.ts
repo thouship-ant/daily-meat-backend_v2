@@ -217,21 +217,25 @@ export class AdminDriverApplicationsController {
 }
 
 @ApiTags('Admin · Staff accounts')
-@Auth('SUPERADMIN') // the super admin adds / removes admins and gives them their hubs
+@Auth('ADMIN') // Super admin: the admin accounts (and their hubs). Admin: the drivers and customers of their hubs. Checked per request below.
 @Controller('staff')
 export class AdminStaffController {
-  constructor(private readonly staff: StaffService) {}
+  constructor(private readonly staff: StaffService, private readonly hubs: HubsService) {}
 
   @Get()
   @ApiOperation({ summary: 'Accounts that have a role (Admin, Driver or Customer), with search' })
-  async list(@Query() q: StaffQueryDto) {
-    const { items, total } = await this.staff.list(q.role, { skip: q.skip, take: q.limit, search: q.search });
+  async list(@Query() q: StaffQueryDto, @CurrentUser('role') actor: string, @CurrentUser('hubIds') hubIds: number[]) {
+    this.staff.assertMayManage(actor, q.role);
+    const scoped = actor === 'ADMIN' && hubIds?.length ? hubIds : undefined;
+    const customerScope = scoped && q.role === 'CUSTOMER' ? await this.hubs.customerScope(scoped) : undefined;
+    const { items, total } = await this.staff.list(q.role, { skip: q.skip, take: q.limit, search: q.search, hubIds: scoped, customerScope });
     return new Paginated(items, total, q.page, q.limit);
   }
 
   @Post()
   @ApiOperation({ summary: 'Add a mobile number with one or more roles (an existing number gets the extra roles)' })
-  async add(@Body() dto: AddNumberDto) {
+  async add(@Body() dto: AddNumberDto, @CurrentUser('role') actor: string) {
+    dto.roles.forEach((r) => this.staff.assertMayManage(actor, r));
     const r = await this.staff.addNumber(dto);
     return { ...r.user, created: r.created };
   }
@@ -239,14 +243,16 @@ export class AdminStaffController {
   @Patch(':id')
   @ResponseMessage('Updated.')
   @ApiOperation({ summary: 'Change the name and / or mobile number (the person signs in again with the new number)' })
-  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateStaffDto, @CurrentUser('id') actorId: string) {
+  async update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateStaffDto, @CurrentUser('id') actorId: string, @CurrentUser('role') actor: string) {
+    await this.staff.assertMayManageUser(actor, id);
     return this.staff.updateProfile(id, dto, actorId);
   }
 
   @Post(':id/reset-password')
   @HttpCode(200)
   @ApiOperation({ summary: 'Reset to the starting password (Admin: DAS@3781, Driver: Dvr@7939) and end their sessions' })
-  async resetPassword(@Param('id', ParseUUIDPipe) id: string) {
+  async resetPassword(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('role') actor: string) {
+    await this.staff.assertMayManageUser(actor, id);
     await this.staff.resetPassword(id);
     return new Message('Password reset.');
   }

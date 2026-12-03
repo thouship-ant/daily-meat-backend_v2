@@ -41,8 +41,30 @@ export class StaffService {
     return unique;
   }
 
-  async list(role: StaffRole, opts: { skip: number; take: number; search?: string }) {
+  /** Who may manage which accounts: the super admin the admins; an admin the drivers and customers (never admins or super admins) */
+  assertMayManage(actor: string, target: string): void {
+    if (actor === 'SUPERADMIN') return;
+    if (target === 'DRIVER' || target === 'CUSTOMER') return;
+    throw ApiException.forbidden('Only the super admin manages admin accounts.');
+  }
+
+  async assertMayManageUser(actor: string, userId: string): Promise<void> {
+    if (actor === 'SUPERADMIN') return;
+    const u = await this.users.getById(userId);
+    if (u.role === 'ADMIN' || u.role === 'SUPERADMIN' || (u.additionalRoles ?? []).some((r) => r === 'ADMIN' || r === 'SUPERADMIN')) {
+      throw ApiException.forbidden('Only the super admin manages admin accounts.');
+    }
+  }
+
+  async list(role: StaffRole, opts: { skip: number; take: number; search?: string; hubIds?: number[]; customerScope?: Prisma.UserWhereInput }) {
+    // an admin sees the drivers (home hub) and customers (pincodes) of their own hubs only
+    const hubScope: Prisma.UserWhereInput[] = [];
+    if (opts.hubIds?.length) {
+      if (role === 'DRIVER') hubScope.push({ OR: [{ hubId: { in: opts.hubIds } }, { hubAssignments: { some: { hubId: { in: opts.hubIds } } } }] });
+      if (role === 'CUSTOMER' && opts.customerScope) hubScope.push(opts.customerScope);
+    }
     const where: Prisma.UserWhereInput = {
+      ...(hubScope.length ? { AND: hubScope } : {}),
       OR: [{ role: role as Role }, { additionalRoles: { has: role as Role } }],
       ...(opts.search
         ? {

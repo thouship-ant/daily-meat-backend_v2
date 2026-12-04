@@ -1,5 +1,13 @@
+import 'reflect-metadata';
+import { ValidationPipe } from '@nestjs/common';
 import { of } from 'rxjs';
+import { AdminCatalogController } from '../../api/admin/admin-catalog.controller';
+import { AdminOrdersController } from '../../api/admin/admin-operations.controller';
+import { CatalogKindQueryDto, ProductsQueryDto, AdminOrdersQueryDto } from '../../api/admin/dto/admin.dto';
 import { AdminHubScopeInterceptor } from './admin-hub-scope.interceptor';
+
+// ships as ES modules, which jest cannot load; nothing here sends a push
+jest.mock('expo-server-sdk', () => ({ Expo: class {} }));
 
 const hubsStub: any = { listActive: async () => [] };
 const run = (user: any, req: any) => {
@@ -38,6 +46,24 @@ describe('AdminHubScopeInterceptor', () => {
     expect(run({ id: 's', role: 'SUPERADMIN', hubId: null }, { method: 'GET', originalUrl: '/api/admin/orders', query: { hubId: '9' } }).query.hubId).toBe('9');
     expect(run({ id: 'a', role: 'ADMIN', hubId: null }, { method: 'GET', originalUrl: '/api/admin/orders', query: {} }).query.hubId).toBeUndefined();
     expect(run(admin, { method: 'GET', originalUrl: '/api/customer/orders', query: {} }).query.hubId).toBeUndefined();
+  });
+
+  // the interceptor runs before the validation pipe, which refuses query fields a DTO does not declare
+  const validated = async (controller: any, method: string, dto: any, url: string) => {
+    const r: any = { user: admin, method: 'GET', originalUrl: url, query: { kind: 'MEAT' } };
+    if (dto === AdminOrdersQueryDto) r.query = {};
+    const ctx: any = { getType: () => 'http', switchToHttp: () => ({ getRequest: () => r }), getClass: () => controller, getHandler: () => controller.prototype[method] };
+    new AdminHubScopeInterceptor(hubsStub).intercept(ctx, { handle: () => of(null) });
+    return new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }).transform(r.query, { type: 'query', metatype: dto });
+  };
+
+  it('does not add hubId to lists that are not per hub (they were refused with 400)', async () => {
+    await expect(validated(AdminCatalogController, 'categories', CatalogKindQueryDto, '/api/v1/admin/catalog/categories')).resolves.toBeDefined();
+    await expect(validated(AdminCatalogController, 'products', ProductsQueryDto, '/api/v1/admin/catalog/products')).resolves.toBeDefined();
+  });
+
+  it('still forces the hub on a real route whose query takes hubId', async () => {
+    await expect(validated(AdminOrdersController, 'list', AdminOrdersQueryDto, '/api/v1/admin/orders')).resolves.toHaveProperty('hubId');
   });
 
   it('does not touch staff / driver / hub endpoints, where hubId is the hub a person works for', () => {

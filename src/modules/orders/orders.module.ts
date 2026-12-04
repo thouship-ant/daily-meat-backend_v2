@@ -11,6 +11,7 @@ import { OrderAddressService } from './order-address.service';
 import { OrderLifecycleService } from './order-lifecycle.service';
 import { OrderPlacementService } from './order-placement.service';
 import { OrderQueryService } from './order-query.service';
+import { OrderRepriceService } from './order-reprice.service';
 
 /**
  * Orders domain. It has NO dependency on notifications, controllers or any API surface:
@@ -18,7 +19,7 @@ import { OrderQueryService } from './order-query.service';
  */
 @Module({
   imports: [UsersModule, HubsModule, CouponsModule, AddressesModule],
-  providers: [OnlinePayWindowJob, DriverDispatchService, DeliverySlotsService, OrderPlacementService, OrderLifecycleService, OrderQueryService, ManualOrderService, OrderAddressService],
-  exports: [DriverDispatchService, DeliverySlotsService, OrderPlacementService, OrderLifecycleService, OrderQueryService, ManualOrderService, OrderAddressService],
+  providers: [OnlinePayWindowJob, DriverDispatchService, DeliverySlotsService, OrderPlacementService, OrderLifecycleService, OrderQueryService, ManualOrderService, OrderAddressService, OrderRepriceService],
+  exports: [DriverDispatchService, DeliverySlotsService, OrderPlacementService, OrderLifecycleService, OrderQueryService, ManualOrderService, OrderAddressService, OrderRepriceService],
 })
 export class OrdersModule {}

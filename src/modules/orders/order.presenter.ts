@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { distanceKm } from '../../common/utils/geo';
 import { toDateOnly } from '../../common/utils/time';
 import { toMoney } from '../../common/utils/money';
 import { onlinePayState } from './cod-online-payment';
@@ -51,6 +52,8 @@ export function presentOrder(o: OrderWithRelations, opts: PresentOptions = {}) {
       packagingCharge: num(o.packagingCharge) ?? 0,
       earlyDiscount: num(o.earlyDiscount) ?? 0,
       total: num(o.totalAmount) ?? 0,
+      // set when a later price drop was applied: what the order cost when it was placed
+      originalTotal: num(o.originalTotalAmount),
       ...(opts.financials ? { totalCost: num(o.totalCost) ?? 0, totalProfit: num(o.totalProfit) ?? 0 } : {}),
     },
     coupon: o.couponId ? { id: o.couponId, code: o.couponCodeSnapshot } : null,
@@ -94,10 +97,19 @@ export function presentOrder(o: OrderWithRelations, opts: PresentOptions = {}) {
       quantity: i.quantity,
       unitPrice: num(i.price) ?? 0,
       lineTotal: toMoney(Number(i.price) * i.quantity),
+      originalUnitPrice: num(i.originalPrice),
       instruction: i.instruction,
     })),
     itemCount: o.items.reduce((n, i) => n + i.quantity, 0),
+    ...(opts.financials ? { distanceKm: kmFromHub(o) } : {}),
   };
+}
+
+/** Straight-line km from the hub to the delivery pin (what distance-based delivery fees use); null without a pin. */
+function kmFromHub(o: OrderWithRelations): number | null {
+  if (!o.hub || o.addressLatitude == null || o.addressLongitude == null) return null;
+  const km = distanceKm(Number(o.addressLatitude), Number(o.addressLongitude), o.hub.latitude, o.hub.longitude);
+  return Math.round(km * 10) / 10;
 }
 
 export type OrderView = ReturnType<typeof presentOrder>;

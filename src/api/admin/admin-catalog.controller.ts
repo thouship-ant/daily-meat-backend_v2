@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Logger,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -18,6 +19,7 @@ import { Message, Paginated } from '../../common/api-response';
 import { Auth, ResponseMessage } from '../../common/decorators';
 import { StorageService, MAX_IMAGE_BYTES } from '../../infrastructure/storage/storage.service';
 import { CatalogService } from '../../modules/catalog/catalog.service';
+import { OrderRepriceService } from '../../modules/orders/order-reprice.service';
 import {
   BannerDto,
   CatalogKindQueryDto,
@@ -36,9 +38,12 @@ const image = () => FileInterceptor('image', { limits: { fileSize: MAX_IMAGE_BYT
 @Auth('ADMIN')
 @Controller('catalog')
 export class AdminCatalogController {
+  private readonly logger = new Logger(AdminCatalogController.name);
+
   constructor(
     private readonly catalog: CatalogService,
     private readonly storage: StorageService,
+    private readonly reprice: OrderRepriceService,
   ) {}
 
   private async upload(file: Express.Multer.File | undefined, folder: string) {
@@ -126,9 +131,15 @@ export class AdminCatalogController {
   }
 
   @Patch('variants/:id')
-  updateVariant(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateVariantDto) {
+  @ApiOperation({ summary: 'Update a variant; a lower price is also applied to unpaid COD orders that are still open' })
+  async updateVariant(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateVariantDto) {
     const { productId: _ignored, ...data } = dto;
-    return this.catalog.updateVariant(id, data);
+    const variant = await this.catalog.updateVariant(id, data);
+    // the price is saved either way: a problem with the open orders must not turn the save into an error
+    if (data.price !== undefined || data.discountedPrice !== undefined) {
+      await this.reprice.applyPriceDrop(id).catch((e) => this.logger.warn(`Price drop not applied: ${(e as Error).message}`));
+    }
+    return variant;
   }
 
   @Delete('variants/:id')

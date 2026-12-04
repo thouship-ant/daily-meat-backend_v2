@@ -246,6 +246,8 @@ model Order {
   id                       String        @id
   userId                   String        @map("user_id") @db.Uuid
   totalAmount              Decimal       @map("total_amount") @db.Decimal(10, 2)
+  /// the total at the time of ordering; set only when a later price drop was applied to the order
+  originalTotalAmount      Decimal?      @map("original_total_amount") @db.Decimal(10, 2)
   subtotalAmount           Decimal?      @default(0) @map("subtotal_amount") @db.Decimal(10, 2)
   discountAmount           Decimal?      @default(0) @map("discount_amount") @db.Decimal(10, 2)
   totalCost                Decimal?      @default(0) @map("total_cost") @db.Decimal(10, 2)
@@ -316,6 +318,8 @@ model OrderItem {
   variantNameSnapshot String   @map("variant_name_snapshot")
   quantity            Int      @default(1)
   price               Decimal  @db.Decimal(10, 2)
+  /// the unit price at the time of ordering; set only when a later price drop was applied
+  originalPrice       Decimal? @map("original_price") @db.Decimal(10, 2)
   costPriceSnapshot   Decimal? @default(0) @map("cost_price_snapshot") @db.Decimal(10, 2)
   instruction         String?
   createdAt           DateTime @default(now()) @map("createdAt") @db.Timestamptz(6)

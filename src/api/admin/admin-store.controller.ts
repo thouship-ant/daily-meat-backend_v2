@@ -212,7 +212,9 @@ export class AdminContactController {
   @Get()
   @ApiOperation({ summary: 'Messages sent through the website contact form, newest first' })
   async list(@Query() q: HubFilterDto) {
-    return { messages: await this.prisma.contactMessage.findMany({ where: q.hubId != null ? { hubId: hubIs(q.hubId) } : {}, orderBy: { createdAt: 'desc' } }) };
+    // the website form does not ask for a hub: a message without one is shown under every hub, or no Admin would ever see it
+    const where = q.hubId != null ? { OR: [{ hubId: hubIs(q.hubId) }, { hubId: null }] } : {};
+    return { messages: await this.prisma.contactMessage.findMany({ where, orderBy: { createdAt: 'desc' } }) };
   }
 
   @Patch(':id/status')
@@ -236,7 +238,10 @@ export class AdminContactController {
 @Auth('ADMIN')
 @Controller('seller-bills')
 export class AdminSellerBillsController {
-  constructor(private readonly bills: SellerBillsService) {}
+  constructor(
+    private readonly bills: SellerBillsService,
+    private readonly hubs: HubsService,
+  ) {}
 
   @Post()
   @ResponseMessage('Seller bill generated successfully')
@@ -245,8 +250,11 @@ export class AdminSellerBillsController {
   }
 
   @Get()
-  list(@Query() q: HubFilterDto) {
-    return this.bills.list(q.hubId);
+  async list(@Query() q: HubFilterDto) {
+    // with only one hub, a bill saved without a hub can only be that hub's
+    const active = q.hubId != null ? await this.hubs.listActive() : [];
+    const onlyHub = active.length === 1 && [q.hubId].flat().includes(active[0].id);
+    return this.bills.list(q.hubId, onlyHub);
   }
 
   @Get('required-items')

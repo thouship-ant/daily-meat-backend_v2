@@ -49,8 +49,10 @@ export class SellerBillsService {
     throw ApiException.badRequest('BILL_ID_TAKEN', 'Could not generate a bill number, please try again.');
   }
 
-  list(hubId?: HubIds) {
-    return this.prisma.sellerBill.findMany({ where: hubId != null ? { hubId: hubIs(hubId) } : {}, orderBy: { createdAt: 'desc' } });
+  /** `withUnassigned`: also the bills saved without a hub (made before hubs, or while looking at all hubs) */
+  list(hubId?: HubIds, withUnassigned = false) {
+    const where = hubId == null ? {} : withUnassigned ? { OR: [{ hubId: hubIs(hubId) }, { hubId: null }] } : { hubId: hubIs(hubId) };
+    return this.prisma.sellerBill.findMany({ where, orderBy: { createdAt: 'desc' } });
   }
 
   async get(id: string) {
